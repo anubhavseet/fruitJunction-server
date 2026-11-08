@@ -82,14 +82,14 @@ export class CartService {
     );
 
     if (existingItem) {
-      existingItem.quantity += input.quantity;
+      existingItem.quantity = Math.min(20, existingItem.quantity + input.quantity);
       existingItem.price = Number(effectivePrice);
       await this.cartItemRepository.save(existingItem);
     } else {
       const newItem = this.cartItemRepository.create({
         cartId: cart.id,
         productId: product.id,
-        quantity: input.quantity,
+        quantity: Math.min(20, input.quantity),
         price: Number(effectivePrice),
       });
       await this.cartItemRepository.save(newItem);
@@ -112,7 +112,7 @@ export class CartService {
     if (input.quantity <= 0) {
       await this.cartItemRepository.remove(item);
     } else {
-      item.quantity = input.quantity;
+      item.quantity = Math.min(20, input.quantity);
       await this.cartItemRepository.save(item);
     }
 
