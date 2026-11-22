@@ -80,8 +80,14 @@ input CreateProductInput {
   """Category name"""
   category: String!
 
-  """Product description"""
+  """Delivery promise e.g. Fast delivered in kolkata"""
+  delivery: String
+
+  """Product short description"""
   description: String
+
+  """Detailed comprehensive description for product details page"""
+  detailedDescription: String
 
   """Image asset path or URL"""
   imageUrl: String
@@ -89,14 +95,38 @@ input CreateProductInput {
   """In-stock status"""
   inStock: Boolean = true
 
+  """Ingredients list"""
+  ingredients: [String!]
+
+  """Key benefits list"""
+  keyBenefits: [String!]
+
+  """Overview of mixed fruits/juices for More Info popup"""
+  mixedFruitsAndJuice: String
+
   """Product title or name"""
   name: String!
+
+  """On sale status"""
+  onSale: Boolean = false
+
+  """Preparation process info"""
+  preparation: String
 
   """Regular price"""
   price: Float!
 
+  """Serving weight / quantity e.g. 250 Gms, 300 ML"""
+  quantity: String
+
   """Discounted sale price"""
   salePrice: Float
+
+  """Shelf life info"""
+  shelfLife: String
+
+  """Storage conditions"""
+  storage: String
 }
 
 """Data required to register a new user"""
@@ -264,23 +294,32 @@ enum PaymentStatus {
   REFUNDED
 }
 
-"""Presigned S3 upload URL response"""
+"""Presigned S3 upload URL or local upload response"""
 type PresignedUrlResponse {
   """Publicly readable asset URL"""
   fileUrl: String!
 
-  """Direct S3 PUT URL"""
+  """True if S3 is active, false if local multer storage should be used"""
+  isS3: Boolean
+
+  """Direct S3 PUT URL or local upload endpoint"""
   uploadUrl: String!
 }
 
 """Fruit and salad product item"""
 type Product {
-  """Category (e.g. Fresh Mixed Fruit Salad, Healthy Detox Juices)"""
+  """Category (one of the standard 7 fruit junction categories)"""
   category: String!
   createdAt: DateTime!
 
-  """Detailed description"""
+  """Delivery promise e.g. Fast delivered in kolkata"""
+  delivery: String
+
+  """Short summary description"""
   description: String
+
+  """Detailed comprehensive description for product details page"""
+  detailedDescription: String
 
   """Unique product ID"""
   id: ID!
@@ -291,14 +330,38 @@ type Product {
   """Stock availability status"""
   inStock: Boolean!
 
+  """List of individual ingredients"""
+  ingredients: [String!]
+
+  """Bullet list of key health benefits"""
+  keyBenefits: [String!]
+
+  """Overview of mixed fruits, juices & ingredients for More Info popup"""
+  mixedFruitsAndJuice: String
+
   """Name of the product"""
   name: String!
+
+  """Whether the product is on sale"""
+  onSale: Boolean!
+
+  """Preparation process info"""
+  preparation: String
 
   """Regular price in currency units"""
   price: Float!
 
+  """Serving weight / quantity e.g. 250 Gms, 300 ML"""
+  quantity: String
+
   """Discounted sale price"""
   salePrice: Float
+
+  """Shelf life info"""
+  shelfLife: String
+
+  """Storage temperature/conditions"""
+  storage: String
   updatedAt: DateTime!
 }
 
@@ -358,8 +421,14 @@ input UpdateProductInput {
   """Category name"""
   category: String
 
-  """Product description"""
+  """Delivery promise e.g. Fast delivered in kolkata"""
+  delivery: String
+
+  """Product short description"""
   description: String
+
+  """Detailed comprehensive description for product details page"""
+  detailedDescription: String
 
   """ID of the product to update"""
   id: ID!
@@ -370,14 +439,38 @@ input UpdateProductInput {
   """In-stock status"""
   inStock: Boolean = true
 
+  """Ingredients list"""
+  ingredients: [String!]
+
+  """Key benefits list"""
+  keyBenefits: [String!]
+
+  """Overview of mixed fruits/juices for More Info popup"""
+  mixedFruitsAndJuice: String
+
   """Product title or name"""
   name: String
+
+  """On sale status"""
+  onSale: Boolean = false
+
+  """Preparation process info"""
+  preparation: String
 
   """Regular price"""
   price: Float
 
+  """Serving weight / quantity e.g. 250 Gms, 300 ML"""
+  quantity: String
+
   """Discounted sale price"""
   salePrice: Float
+
+  """Shelf life info"""
+  shelfLife: String
+
+  """Storage conditions"""
+  storage: String
 }
 
 """Data for updating an existing user profile"""

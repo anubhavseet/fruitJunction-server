@@ -31,18 +31,27 @@ export class AdminService {
     const accessKeyId = this.configService.get<string>('AWS_ACCESS_KEY_ID');
     const secretAccessKey = this.configService.get<string>('AWS_SECRET_ACCESS_KEY');
 
-    if (accessKeyId && secretAccessKey) {
+    const isPlaceholder = (val?: string) =>
+      !val ||
+      val.trim() === '' ||
+      val.includes('your-aws') ||
+      val.includes('change-me');
+
+    if (!isPlaceholder(accessKeyId) && !isPlaceholder(secretAccessKey)) {
       try {
         this.s3Client = new S3Client({
           region: this.region,
           credentials: {
-            accessKeyId,
-            secretAccessKey,
+            accessKeyId: accessKeyId!,
+            secretAccessKey: secretAccessKey!,
           },
         });
+        this.logger.log(`AWS S3 client initialized for bucket "${this.bucketName}"`);
       } catch (e) {
-        this.logger.warn('Failed to initialize S3Client, using simulated uploads');
+        this.logger.warn('Failed to initialize S3Client, using local multer storage');
       }
+    } else {
+      this.logger.log('AWS S3 credentials not configured; local server file storage (Multer) is active.');
     }
   }
 
@@ -109,17 +118,19 @@ export class AdminService {
         return {
           uploadUrl,
           fileUrl,
+          isS3: true,
         };
       } catch (err) {
         this.logger.error(`Error generating S3 presigned URL: ${err.message}`);
       }
     }
 
-    // Fallback simulation mode
-    const simulatedFileUrl = `/images/products/${cleanName}`;
+    // Fallback: local multer server storage
+    this.logger.log(`AWS S3 not configured. Using local multer storage endpoint for ${filename}`);
     return {
-      uploadUrl: `https://simulation.upload.fruitjunction.local/${key}`,
-      fileUrl: simulatedFileUrl,
+      uploadUrl: '/api/admin/upload',
+      fileUrl: '',
+      isS3: false,
     };
   }
 }

@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsBoolean,
   Min,
+  IsArray,
 } from 'class-validator';
 
 @InputType({ description: 'Data required to create a new product' })
@@ -15,10 +16,15 @@ export class CreateProductInput {
   @IsNotEmpty()
   name: string;
 
-  @Field({ nullable: true, description: 'Product description' })
+  @Field({ nullable: true, description: 'Product short description' })
   @IsOptional()
   @IsString()
   description?: string;
+
+  @Field({ nullable: true, description: 'Detailed comprehensive description for product details page' })
+  @IsOptional()
+  @IsString()
+  detailedDescription?: string;
 
   @Field(() => Float, { description: 'Regular price' })
   @IsNumber()
@@ -30,6 +36,11 @@ export class CreateProductInput {
   @IsNumber()
   @Min(0)
   salePrice?: number;
+
+  @Field(() => Boolean, { nullable: true, defaultValue: false, description: 'On sale status' })
+  @IsOptional()
+  @IsBoolean()
+  onSale?: boolean;
 
   @Field({ description: 'Category name' })
   @IsString()
@@ -45,4 +56,44 @@ export class CreateProductInput {
   @IsOptional()
   @IsBoolean()
   inStock?: boolean;
+
+  @Field({ nullable: true, description: 'Serving weight / quantity e.g. 250 Gms, 300 ML' })
+  @IsOptional()
+  @IsString()
+  quantity?: string;
+
+  @Field({ nullable: true, description: 'Preparation process info' })
+  @IsOptional()
+  @IsString()
+  preparation?: string;
+
+  @Field({ nullable: true, description: 'Shelf life info' })
+  @IsOptional()
+  @IsString()
+  shelfLife?: string;
+
+  @Field({ nullable: true, description: 'Storage conditions' })
+  @IsOptional()
+  @IsString()
+  storage?: string;
+
+  @Field({ nullable: true, description: 'Delivery promise e.g. Fast delivered in kolkata' })
+  @IsOptional()
+  @IsString()
+  delivery?: string;
+
+  @Field({ nullable: true, description: 'Overview of mixed fruits/juices for More Info popup' })
+  @IsOptional()
+  @IsString()
+  mixedFruitsAndJuice?: string;
+
+  @Field(() => [String], { nullable: true, description: 'Ingredients list' })
+  @IsOptional()
+  @IsArray()
+  ingredients?: string[];
+
+  @Field(() => [String], { nullable: true, description: 'Key benefits list' })
+  @IsOptional()
+  @IsArray()
+  keyBenefits?: string[];
 }

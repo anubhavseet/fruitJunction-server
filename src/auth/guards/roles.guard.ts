@@ -18,8 +18,13 @@ export class RolesGuard implements CanActivate {
       return true; // No roles required — allow access
     }
 
-    const ctx = GqlExecutionContext.create(context);
-    const user = ctx.getContext().req.user;
+    let user;
+    if (context.getType<string>() === 'graphql') {
+      const ctx = GqlExecutionContext.create(context);
+      user = ctx.getContext()?.req?.user;
+    } else {
+      user = context.switchToHttp().getRequest()?.user;
+    }
 
     return requiredRoles.some((role) => user?.role === role);
   }
