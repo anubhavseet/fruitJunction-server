@@ -6,11 +6,8 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import Razorpay from 'razorpay';
-import * as crypto from 'crypto';
 import { SubscriptionPlan } from './entities/subscription-plan.entity';
 import {
   Subscription,
@@ -21,6 +18,7 @@ import {
   DeliveryStatus,
 } from './entities/subscription-delivery.entity';
 import { PaymentStatus } from '../orders/entities/order.entity';
+import { PaymentsService } from '../payments/payments.service';
 import { CreateSubscriptionInput } from './dto/create-subscription.input';
 import { CreateSubscriptionResponse } from './dto/create-subscription.response';
 import { VerifySubscriptionPaymentInput } from './dto/verify-subscription-payment.input';
@@ -33,9 +31,6 @@ const CUTOFF_HOUR_IST = 20; // 8:00 PM IST cutoff for next-day changes
 @Injectable()
 export class SubscriptionsService implements OnModuleInit {
   private readonly logger = new Logger(SubscriptionsService.name);
-  private razorpay: Razorpay | null = null;
-  private readonly keyId: string;
-  private readonly keySecret: string;
 
   constructor(
     @InjectRepository(SubscriptionPlan)
@@ -44,28 +39,8 @@ export class SubscriptionsService implements OnModuleInit {
     private readonly subscriptionRepository: Repository<Subscription>,
     @InjectRepository(SubscriptionDelivery)
     private readonly deliveryRepository: Repository<SubscriptionDelivery>,
-    private readonly configService: ConfigService,
-  ) {
-    this.keyId = this.configService.get<string>(
-      'RAZORPAY_KEY_ID',
-      'rzp_test_placeholder',
-    );
-    this.keySecret = this.configService.get<string>(
-      'RAZORPAY_KEY_SECRET',
-      'placeholder_secret',
-    );
-
-    try {
-      this.razorpay = new Razorpay({
-        key_id: this.keyId,
-        key_secret: this.keySecret,
-      });
-    } catch {
-      this.logger.warn(
-        'Failed to initialize Razorpay SDK in SubscriptionsService; using simulation mode',
-      );
-    }
-  }
+    private readonly paymentsService: PaymentsService,
+  ) {}
 
   async onModuleInit(): Promise<void> {
     await this.seedDefaultPlans();
@@ -304,6 +279,10 @@ export class SubscriptionsService implements OnModuleInit {
     userId: string,
     input: CreateSubscriptionInput,
   ): Promise<CreateSubscriptionResponse> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.startDate)) {
+      throw new BadRequestException('Start date must be in YYYY-MM-DD format');
+    }
+
     const plan = await this.planRepository.findOne({
       where: { id: input.planId, isActive: true },
     });
@@ -328,30 +307,6 @@ export class SubscriptionsService implements OnModuleInit {
     const actualStart = previewDates[0] || startDate;
     const actualEnd = previewDates[previewDates.length - 1] || startDate;
 
-    const amountInPaise = Math.round(Number(plan.price) * 100);
-    let razorpayOrderId = `sub_sim_${Date.now()}`;
-
-    if (this.razorpay && this.keyId !== 'rzp_test_placeholder') {
-      try {
-        const rzpOrder = await this.razorpay.orders.create({
-          amount: amountInPaise,
-          currency: 'INR',
-          receipt: `sub_${Date.now()}`.slice(0, 40),
-          notes: {
-            planId: plan.id,
-            planSlug: plan.slug,
-            userId,
-          },
-        });
-        razorpayOrderId = rzpOrder.id;
-      } catch (err) {
-        this.logger.error(
-          `Razorpay API error creating subscription order: ${err.message}. Falling back to simulation.`,
-        );
-        razorpayOrderId = `sub_mock_${Date.now()}`;
-      }
-    }
-
     const subscription = this.subscriptionRepository.create({
       userId,
       planId: plan.id,
@@ -367,10 +322,27 @@ export class SubscriptionsService implements OnModuleInit {
       notes: input.notes?.trim() || undefined,
       amountPaid: plan.price,
       paymentStatus: PaymentStatus.PENDING,
-      razorpayOrderId,
     });
 
     const saved = await this.subscriptionRepository.save(subscription);
+
+    let paymentOrder;
+    try {
+      paymentOrder = await this.paymentsService.initiateSubscriptionPayment({
+        subscriptionId: saved.id,
+        userId,
+        amount: plan.price,
+        planId: plan.id,
+        planSlug: plan.slug,
+      });
+    } catch (err) {
+      await this.subscriptionRepository.delete(saved.id);
+      throw err;
+    }
+
+    saved.razorpayOrderId = paymentOrder.razorpayOrderId;
+    await this.subscriptionRepository.save(saved);
+
     const full = await this.subscriptionRepository.findOne({
       where: { id: saved.id },
       relations: { plan: true, user: true, deliveries: true },
@@ -378,11 +350,80 @@ export class SubscriptionsService implements OnModuleInit {
 
     return {
       subscription: full!,
-      razorpayOrderId,
-      amount: amountInPaise,
-      currency: 'INR',
-      keyId: this.keyId,
+      razorpayOrderId: paymentOrder.razorpayOrderId,
+      amount: paymentOrder.amount,
+      currency: paymentOrder.currency,
+      keyId: paymentOrder.keyId,
     };
+  }
+
+  async retrySubscriptionPayment(
+    userId: string,
+    subscriptionId: string,
+  ): Promise<CreateSubscriptionResponse> {
+    const sub = await this.subscriptionRepository.findOne({
+      where: { id: subscriptionId },
+      relations: { plan: true, user: true, deliveries: true },
+    });
+    if (!sub) {
+      throw new NotFoundException('Subscription not found');
+    }
+    if (sub.userId !== userId) {
+      throw new ForbiddenException('Not authorized for this subscription');
+    }
+    if (sub.status !== SubscriptionStatus.PENDING_PAYMENT) {
+      throw new BadRequestException(
+        'Only pending-payment subscriptions can be paid again',
+      );
+    }
+    if (sub.paymentStatus === PaymentStatus.PAID) {
+      throw new BadRequestException('This subscription is already paid');
+    }
+
+    const paymentOrder = await this.paymentsService.initiateSubscriptionPayment({
+      subscriptionId: sub.id,
+      userId,
+      amount: sub.amountPaid,
+      planId: sub.planId,
+      planSlug: sub.plan.slug,
+    });
+
+    sub.razorpayOrderId = paymentOrder.razorpayOrderId;
+    sub.paymentStatus = PaymentStatus.PENDING;
+    await this.subscriptionRepository.save(sub);
+
+    return {
+      subscription: sub,
+      razorpayOrderId: paymentOrder.razorpayOrderId,
+      amount: paymentOrder.amount,
+      currency: paymentOrder.currency,
+      keyId: paymentOrder.keyId,
+    };
+  }
+
+  async cancelSubscription(
+    userId: string,
+    subscriptionId: string,
+  ): Promise<Subscription> {
+    const sub = await this.subscriptionRepository.findOne({
+      where: { id: subscriptionId },
+      relations: { plan: true, user: true, deliveries: true },
+    });
+    if (!sub) {
+      throw new NotFoundException('Subscription not found');
+    }
+    if (sub.userId !== userId) {
+      throw new ForbiddenException('Not authorized for this subscription');
+    }
+    if (sub.status !== SubscriptionStatus.PENDING_PAYMENT) {
+      throw new BadRequestException(
+        'Only unpaid pending subscriptions can be cancelled directly. Please pause active subscriptions or contact support.',
+      );
+    }
+
+    sub.status = SubscriptionStatus.CANCELLED;
+    await this.subscriptionRepository.save(sub);
+    return sub;
   }
 
   async verifySubscriptionPayment(
@@ -400,27 +441,37 @@ export class SubscriptionsService implements OnModuleInit {
       throw new ForbiddenException('Not authorized for this subscription');
     }
 
-    let isValid = false;
     if (
-      input.razorpayOrderId.startsWith('sub_sim_') ||
-      input.razorpayOrderId.startsWith('sub_mock_')
+      sub.status === SubscriptionStatus.ACTIVE &&
+      sub.paymentStatus === PaymentStatus.PAID &&
+      sub.razorpayPaymentId === input.razorpayPaymentId
     ) {
-      isValid = true;
-    } else {
-      const expected = crypto
-        .createHmac('sha256', this.keySecret)
-        .update(`${input.razorpayOrderId}|${input.razorpayPaymentId}`)
-        .digest('hex');
-      isValid = expected === input.razorpaySignature;
+      return this.refreshSubscriptionCounters(sub.id);
     }
 
-    if (!isValid) {
-      sub.paymentStatus = PaymentStatus.FAILED;
-      await this.subscriptionRepository.save(sub);
-      throw new BadRequestException('Invalid payment signature');
+    try {
+      await this.paymentsService.confirmSubscriptionPayment({
+        subscriptionId: sub.id,
+        expectedRazorpayOrderId: sub.razorpayOrderId,
+        userId,
+        amount: sub.amountPaid,
+        razorpayOrderId: input.razorpayOrderId,
+        razorpayPaymentId: input.razorpayPaymentId,
+        razorpaySignature: input.razorpaySignature,
+      });
+    } catch (err) {
+      if (
+        err instanceof BadRequestException &&
+        err.message === 'Invalid payment signature'
+      ) {
+        sub.paymentStatus = PaymentStatus.FAILED;
+        await this.subscriptionRepository.save(sub);
+      }
+      throw err;
     }
 
     sub.paymentStatus = PaymentStatus.PAID;
+    sub.razorpayOrderId = input.razorpayOrderId;
     sub.razorpayPaymentId = input.razorpayPaymentId;
     sub.status = SubscriptionStatus.ACTIVE;
     await this.subscriptionRepository.save(sub);

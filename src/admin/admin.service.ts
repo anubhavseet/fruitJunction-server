@@ -4,9 +4,10 @@ import { Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { Order, OrderStatus } from '../orders/entities/order.entity';
+import { Order, OrderStatus, PaymentStatus } from '../orders/entities/order.entity';
 import { User } from '../users/entities/users.entity';
 import { Product } from '../products/entities/product.entity';
+import { Subscription, SubscriptionStatus } from '../subscriptions/entities/subscription.entity';
 import { DashboardStats } from './dto/dashboard-stats.type';
 import { PresignedUrlResponse } from './dto/presigned-url.type';
 
@@ -24,6 +25,8 @@ export class AdminService {
     private readonly userRepository: Repository<User>,
     @InjectRepository(Product)
     private readonly productRepository: Repository<Product>,
+    @InjectRepository(Subscription)
+    private readonly subscriptionRepository: Repository<Subscription>,
     private readonly configService: ConfigService,
   ) {
     this.region = this.configService.get<string>('AWS_REGION', 'ap-south-1');
@@ -64,7 +67,23 @@ export class AdminService {
       .where("order.status != :cancelled", { cancelled: OrderStatus.CANCELLED })
       .getRawOne();
 
-    const totalRevenue = revenueResult?.total ? parseFloat(revenueResult.total) : 0;
+    const orderRevenue = revenueResult?.total ? parseFloat(revenueResult.total) : 0;
+
+    const subRevenueResult = await this.subscriptionRepository
+      .createQueryBuilder('sub')
+      .select('SUM(sub.amountPaid)', 'total')
+      .where('sub.paymentStatus = :paid', { paid: PaymentStatus.PAID })
+      .getRawOne();
+
+    const subscriptionRevenue = subRevenueResult?.total
+      ? parseFloat(subRevenueResult.total)
+      : 0;
+
+    const activeSubscriptions = await this.subscriptionRepository.count({
+      where: { status: SubscriptionStatus.ACTIVE },
+    });
+
+    const totalRevenue = orderRevenue + subscriptionRevenue;
 
     const activeUsers = await this.userRepository.count({
       where: { isActive: true },
@@ -87,6 +106,8 @@ export class AdminService {
     return {
       totalOrders,
       totalRevenue: Number(totalRevenue.toFixed(2)),
+      subscriptionRevenue: Number(subscriptionRevenue.toFixed(2)),
+      activeSubscriptions,
       activeUsers,
       pendingOrders,
       deliveredOrders,

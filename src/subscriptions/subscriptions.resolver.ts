@@ -66,6 +66,34 @@ export class SubscriptionsResolver {
     return this.subscriptionsService.createSubscription(user.userId, input);
   }
 
+  @Mutation(() => CreateSubscriptionResponse, {
+    description: 'Initiate a new Razorpay payment order for a pending subscription',
+  })
+  @UseGuards(GqlAuthGuard)
+  async retrySubscriptionPayment(
+    @CurrentUser() user: User,
+    @Args('subscriptionId', { type: () => ID }) subscriptionId: string,
+  ): Promise<CreateSubscriptionResponse> {
+    return this.subscriptionsService.retrySubscriptionPayment(
+      user.userId,
+      subscriptionId,
+    );
+  }
+
+  @Mutation(() => Subscription, {
+    description: 'Cancel an unpaid pending subscription',
+  })
+  @UseGuards(GqlAuthGuard)
+  async cancelSubscription(
+    @CurrentUser() user: User,
+    @Args('subscriptionId', { type: () => ID }) subscriptionId: string,
+  ): Promise<Subscription> {
+    return this.subscriptionsService.cancelSubscription(
+      user.userId,
+      subscriptionId,
+    );
+  }
+
   @Mutation(() => Subscription, {
     description: 'Verify payment and activate subscription with daily schedule',
   })

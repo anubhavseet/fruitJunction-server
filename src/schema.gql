@@ -159,9 +159,11 @@ input CreateUserInput {
 
 """System-wide summary metrics for Admin Dashboard"""
 type DashboardStats {
+  activeSubscriptions: Int!
   activeUsers: Int!
   deliveredOrders: Int!
   pendingOrders: Int!
+  subscriptionRevenue: Float!
   totalOrders: Int!
   totalProducts: Int!
   totalRevenue: Float!
@@ -202,6 +204,9 @@ type Mutation {
 
   """Update status or rider for a daily delivery (Admin only)"""
   adminUpdateDeliveryStatus(input: UpdateSubscriptionDeliveryInput!): SubscriptionDelivery!
+
+  """Cancel an unpaid pending subscription"""
+  cancelSubscription(subscriptionId: ID!): Subscription!
 
   """Clear all items from cart"""
   clearCart: Cart!
@@ -247,6 +252,9 @@ type Mutation {
 
   """Resume a paused subscription starting on resumeDate"""
   resumeSubscription(resumeDate: String!, subscriptionId: ID!): Subscription!
+
+  """Initiate a new Razorpay payment order for a pending subscription"""
+  retrySubscriptionPayment(subscriptionId: ID!): CreateSubscriptionResponse!
 
   """Skip a scheduled delivery day (8 PM IST cutoff) with auto rollover"""
   skipSubscriptionDay(deliveryDate: String!, subscriptionId: ID!): Subscription!
@@ -318,11 +326,14 @@ type Payment {
   createdAt: DateTime!
   currency: String!
   id: ID!
-  orderId: ID!
+  orderId: ID
+  paymentType: PaymentType!
   razorpayOrderId: String!
   razorpayPaymentId: String
   status: PaymentStatus!
+  subscriptionId: ID
   updatedAt: DateTime!
+  userId: ID!
 }
 
 """Payment method chosen for order"""
@@ -348,6 +359,12 @@ enum PaymentStatus {
   PAID
   PENDING
   REFUNDED
+}
+
+"""Entity type associated with the payment transaction"""
+enum PaymentType {
+  ORDER
+  SUBSCRIPTION
 }
 
 """Presigned S3 upload URL or local upload response"""

@@ -2,6 +2,7 @@ import {
   Injectable,
   BadRequestException,
   NotFoundException,
+  InternalServerErrorException,
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -9,12 +10,26 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import Razorpay from 'razorpay';
 import * as crypto from 'crypto';
-import { Payment } from './entities/payment.entity';
+import { Payment, PaymentType } from './entities/payment.entity';
 import { OrdersService } from '../orders/orders.service';
 import { PaymentStatus, OrderStatus } from '../orders/entities/order.entity';
 import { PaymentOrderResponse } from './dto/payment-order.response';
 import { VerifyPaymentInput } from './dto/verify-payment.input';
 import { VerifyPaymentResponse } from './dto/verify-payment.response';
+
+const SIMULATION_PREFIXES = ['order_sim_', 'order_mock_', 'sub_sim_', 'sub_mock_'];
+
+function isPlaceholderCredential(value: string | undefined): boolean {
+  if (!value) return true;
+  const normalized = value.trim().toLowerCase();
+  return (
+    normalized === '' ||
+    normalized.includes('placeholder') ||
+    normalized.includes('your_razorpay') ||
+    normalized.includes('your-razorpay') ||
+    normalized.includes('change-me')
+  );
+}
 
 @Injectable()
 export class PaymentsService {
@@ -22,6 +37,7 @@ export class PaymentsService {
   private razorpay: Razorpay | null = null;
   private readonly keyId: string;
   private readonly keySecret: string;
+  private readonly configured: boolean;
 
   constructor(
     @InjectRepository(Payment)
@@ -29,17 +45,116 @@ export class PaymentsService {
     private readonly ordersService: OrdersService,
     private readonly configService: ConfigService,
   ) {
-    this.keyId = this.configService.get<string>('RAZORPAY_KEY_ID', 'rzp_test_placeholder');
-    this.keySecret = this.configService.get<string>('RAZORPAY_KEY_SECRET', 'placeholder_secret');
+    this.keyId = (this.configService.get<string>('RAZORPAY_KEY_ID') ?? '').trim();
+    this.keySecret = (this.configService.get<string>('RAZORPAY_KEY_SECRET') ?? '').trim();
+
+    this.configured =
+      !isPlaceholderCredential(this.keyId) &&
+      !isPlaceholderCredential(this.keySecret) &&
+      (this.keyId.startsWith('rzp_test_') || this.keyId.startsWith('rzp_live_'));
+
+    if (this.configured) {
+      try {
+        this.razorpay = new Razorpay({
+          key_id: this.keyId,
+          key_secret: this.keySecret,
+        });
+        const mode = this.keyId.startsWith('rzp_live_') ? 'LIVE' : 'TEST';
+        this.logger.log(`Razorpay SDK initialized in ${mode} mode`);
+      } catch (e) {
+        this.logger.error(`Failed to initialize Razorpay SDK: ${e?.message || e}`);
+        this.razorpay = null;
+      }
+    } else {
+      this.logger.warn(
+        'Razorpay credentials are missing or placeholder; running in simulation mode',
+      );
+    }
+  }
+
+  isRazorpayConfigured(): boolean {
+    return this.configured && this.razorpay !== null;
+  }
+
+  private isSimulatedOrderId(razorpayOrderId: string): boolean {
+    return SIMULATION_PREFIXES.some((prefix) => razorpayOrderId.startsWith(prefix));
+  }
+
+  private verifySignature(
+    razorpayOrderId: string,
+    razorpayPaymentId: string,
+    razorpaySignature: string,
+  ): boolean {
+    if (!razorpaySignature) return false;
+
+    const generatedSignature = crypto
+      .createHmac('sha256', this.keySecret)
+      .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+      .digest('hex');
+
+    const expectedBuf = Buffer.from(generatedSignature, 'utf8');
+    const receivedBuf = Buffer.from(razorpaySignature, 'utf8');
+    if (expectedBuf.length !== receivedBuf.length) {
+      return false;
+    }
+    return crypto.timingSafeEqual(expectedBuf, receivedBuf);
+  }
+
+  private async createGatewayOrder(params: {
+    amountInPaise: number;
+    receipt: string;
+    notes: Record<string, string>;
+    simulationPrefix: 'order_sim_' | 'sub_sim_';
+  }): Promise<string> {
+    if (!this.isRazorpayConfigured()) {
+      if (this.configured) {
+        throw new InternalServerErrorException('Razorpay client is unavailable');
+      }
+      return `${params.simulationPrefix}${Date.now()}`;
+    }
 
     try {
-      this.razorpay = new Razorpay({
-        key_id: this.keyId,
-        key_secret: this.keySecret,
+      const rzpOrder = await this.razorpay!.orders.create({
+        amount: params.amountInPaise,
+        currency: 'INR',
+        receipt: params.receipt.slice(0, 40),
+        notes: params.notes,
       });
-    } catch (e) {
-      this.logger.warn('Failed to initialize Razorpay SDK instance, will use simulation mode');
+      return rzpOrder.id;
+    } catch (err) {
+      const detail = err?.error?.description || err?.message || 'Unknown Razorpay error';
+      this.logger.error(`Razorpay order creation failed: ${detail}`);
+      throw new BadRequestException(`Unable to create Razorpay order: ${detail}`);
     }
+  }
+
+  private validatePaymentVerification(params: {
+    razorpayOrderId: string;
+    razorpayPaymentId: string;
+    razorpaySignature: string;
+  }): boolean {
+    if (this.isSimulatedOrderId(params.razorpayOrderId)) {
+      if (this.isRazorpayConfigured()) {
+        this.logger.warn(
+          `Rejected simulated order ID ${params.razorpayOrderId} while Razorpay is configured`,
+        );
+        return false;
+      }
+      return true;
+    }
+
+    if (!this.isRazorpayConfigured()) {
+      this.logger.warn(
+        `Cannot verify live Razorpay order ID ${params.razorpayOrderId} without credentials`,
+      );
+      return false;
+    }
+
+    return this.verifySignature(
+      params.razorpayOrderId,
+      params.razorpayPaymentId,
+      params.razorpaySignature,
+    );
   }
 
   async createPaymentOrder(
@@ -52,29 +167,30 @@ export class PaymentsService {
       throw new NotFoundException(`Order #${orderId} not found`);
     }
 
-    const amountInPaise = Math.round(Number(order.totalAmount) * 100);
-    let razorpayOrderId = `order_sim_${Date.now()}`;
-
-    if (this.razorpay && this.keyId !== 'rzp_test_placeholder') {
-      try {
-        const rzpOrder = await this.razorpay.orders.create({
-          amount: amountInPaise,
-          currency: 'INR',
-          receipt: order.id.slice(0, 40),
-          notes: {
-            orderId: order.id,
-            userId,
-          },
-        });
-        razorpayOrderId = rzpOrder.id;
-      } catch (err) {
-        this.logger.error(`Razorpay API error: ${err.message}. Using simulated order.`);
-        razorpayOrderId = `order_mock_${Date.now()}`;
-      }
+    if (order.paymentStatus === PaymentStatus.PAID) {
+      throw new BadRequestException(`Order #${orderId} is already paid`);
     }
 
+    const amountInPaise = Math.round(Number(order.totalAmount) * 100);
+    if (amountInPaise <= 0) {
+      throw new BadRequestException('Order amount must be greater than zero');
+    }
+
+    const razorpayOrderId = await this.createGatewayOrder({
+      amountInPaise,
+      receipt: `ord_${order.id.slice(0, 8)}_${Date.now()}`,
+      notes: {
+        type: PaymentType.ORDER,
+        orderId: order.id,
+        userId,
+      },
+      simulationPrefix: 'order_sim_',
+    });
+
     const payment = this.paymentRepository.create({
+      paymentType: PaymentType.ORDER,
       orderId: order.id,
+      subscriptionId: null,
       userId,
       amount: order.totalAmount,
       currency: 'INR',
@@ -93,7 +209,7 @@ export class PaymentsService {
       razorpayOrderId,
       amount: amountInPaise,
       currency: 'INR',
-      keyId: this.keyId,
+      keyId: this.isRazorpayConfigured() ? this.keyId : 'rzp_test_placeholder',
     };
   }
 
@@ -106,22 +222,26 @@ export class PaymentsService {
       throw new NotFoundException(`Order #${input.orderId} not found`);
     }
 
-    let isValid = false;
-
-    // If it's a simulated order or matches secret hash
     if (
-      input.razorpayOrderId.startsWith('order_sim_') ||
-      input.razorpayOrderId.startsWith('order_mock_')
+      order.paymentStatus === PaymentStatus.PAID &&
+      order.razorpayPaymentId === input.razorpayPaymentId
     ) {
-      isValid = true;
-    } else {
-      const generatedSignature = crypto
-        .createHmac('sha256', this.keySecret)
-        .update(`${input.razorpayOrderId}|${input.razorpayPaymentId}`)
-        .digest('hex');
-
-      isValid = generatedSignature === input.razorpaySignature;
+      return {
+        success: true,
+        orderId: order.id,
+        paymentId: input.razorpayPaymentId,
+      };
     }
+
+    if (order.razorpayOrderId && order.razorpayOrderId !== input.razorpayOrderId) {
+      throw new BadRequestException('Razorpay order ID does not match this order');
+    }
+
+    const isValid = this.validatePaymentVerification({
+      razorpayOrderId: input.razorpayOrderId,
+      razorpayPaymentId: input.razorpayPaymentId,
+      razorpaySignature: input.razorpaySignature,
+    });
 
     let payment = await this.paymentRepository.findOne({
       where: { razorpayOrderId: input.razorpayOrderId },
@@ -129,7 +249,9 @@ export class PaymentsService {
 
     if (!payment) {
       payment = this.paymentRepository.create({
+        paymentType: PaymentType.ORDER,
         orderId: order.id,
+        subscriptionId: null,
         userId,
         amount: order.totalAmount,
         currency: 'INR',
@@ -150,6 +272,7 @@ export class PaymentsService {
     await this.paymentRepository.save(payment);
 
     await this.ordersService.updatePaymentInfo(order.id, {
+      razorpayOrderId: input.razorpayOrderId,
       razorpayPaymentId: input.razorpayPaymentId,
       paymentStatus: PaymentStatus.PAID,
       status: OrderStatus.CONFIRMED,
@@ -164,10 +287,132 @@ export class PaymentsService {
     };
   }
 
+  async initiateSubscriptionPayment(params: {
+    subscriptionId: string;
+    userId: string;
+    amount: number;
+    planId: string;
+    planSlug: string;
+  }): Promise<PaymentOrderResponse> {
+    const amountInPaise = Math.round(Number(params.amount) * 100);
+    if (amountInPaise <= 0) {
+      throw new BadRequestException('Subscription amount must be greater than zero');
+    }
+
+    const razorpayOrderId = await this.createGatewayOrder({
+      amountInPaise,
+      receipt: `sub_${params.subscriptionId.slice(0, 8)}_${Date.now()}`,
+      notes: {
+        type: PaymentType.SUBSCRIPTION,
+        subscriptionId: params.subscriptionId,
+        planId: params.planId,
+        planSlug: params.planSlug,
+        userId: params.userId,
+      },
+      simulationPrefix: 'sub_sim_',
+    });
+
+    const payment = this.paymentRepository.create({
+      paymentType: PaymentType.SUBSCRIPTION,
+      orderId: null,
+      subscriptionId: params.subscriptionId,
+      userId: params.userId,
+      amount: params.amount,
+      currency: 'INR',
+      razorpayOrderId,
+      status: PaymentStatus.PENDING,
+    });
+    await this.paymentRepository.save(payment);
+
+    this.logger.log(
+      `Created subscription payment order ${razorpayOrderId} for subscription #${params.subscriptionId}`,
+    );
+
+    return {
+      razorpayOrderId,
+      amount: amountInPaise,
+      currency: 'INR',
+      keyId: this.isRazorpayConfigured() ? this.keyId : 'rzp_test_placeholder',
+    };
+  }
+
+  async confirmSubscriptionPayment(params: {
+    subscriptionId: string;
+    expectedRazorpayOrderId?: string;
+    userId: string;
+    amount: number;
+    razorpayOrderId: string;
+    razorpayPaymentId: string;
+    razorpaySignature: string;
+  }): Promise<Payment> {
+    if (
+      params.expectedRazorpayOrderId &&
+      params.expectedRazorpayOrderId !== params.razorpayOrderId
+    ) {
+      throw new BadRequestException('Razorpay order ID does not match this subscription');
+    }
+
+    let payment = await this.paymentRepository.findOne({
+      where: { razorpayOrderId: params.razorpayOrderId },
+    });
+
+    if (
+      payment &&
+      payment.status === PaymentStatus.PAID &&
+      payment.razorpayPaymentId === params.razorpayPaymentId &&
+      payment.subscriptionId === params.subscriptionId
+    ) {
+      return payment;
+    }
+
+    if (payment && payment.subscriptionId && payment.subscriptionId !== params.subscriptionId) {
+      throw new BadRequestException('Payment order belongs to a different subscription');
+    }
+
+    const isValid = this.validatePaymentVerification({
+      razorpayOrderId: params.razorpayOrderId,
+      razorpayPaymentId: params.razorpayPaymentId,
+      razorpaySignature: params.razorpaySignature,
+    });
+
+    if (!payment) {
+      payment = this.paymentRepository.create({
+        paymentType: PaymentType.SUBSCRIPTION,
+        orderId: null,
+        subscriptionId: params.subscriptionId,
+        userId: params.userId,
+        amount: params.amount,
+        currency: 'INR',
+        razorpayOrderId: params.razorpayOrderId,
+      });
+    }
+
+    if (!isValid) {
+      payment.status = PaymentStatus.FAILED;
+      payment.razorpayPaymentId = params.razorpayPaymentId;
+      await this.paymentRepository.save(payment);
+      throw new BadRequestException('Invalid payment signature');
+    }
+
+    payment.paymentType = PaymentType.SUBSCRIPTION;
+    payment.subscriptionId = params.subscriptionId;
+    payment.status = PaymentStatus.PAID;
+    payment.razorpayPaymentId = params.razorpayPaymentId;
+    payment.razorpaySignature = params.razorpaySignature;
+    await this.paymentRepository.save(payment);
+
+    this.logger.log(
+      `Subscription payment verified for subscription #${params.subscriptionId} (Payment: ${params.razorpayPaymentId})`,
+    );
+
+    return payment;
+  }
+
   async findAll(): Promise<Payment[]> {
     return this.paymentRepository.find({
       relations: {
         order: true,
+        subscription: { plan: true },
         user: true,
       },
       order: { createdAt: 'DESC' },

@@ -8,6 +8,12 @@ export class DashboardStats {
   @Field(() => Float)
   totalRevenue: number;
 
+  @Field(() => Float, { defaultValue: 0 })
+  subscriptionRevenue: number;
+
+  @Field(() => Int, { defaultValue: 0 })
+  activeSubscriptions: number;
+
   @Field(() => Int)
   activeUsers: number;
 
