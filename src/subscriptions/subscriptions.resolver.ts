@@ -204,4 +204,19 @@ export class SubscriptionsResolver {
   ): Promise<SubscriptionDelivery> {
     return this.subscriptionsService.adminUpdateDeliveryStatus(input);
   }
+
+  @Mutation(() => Subscription, {
+    description: 'Update subscription lifecycle status (Admin only)',
+  })
+  @UseGuards(GqlAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  async adminUpdateSubscriptionStatus(
+    @Args('subscriptionId', { type: () => ID }) subscriptionId: string,
+    @Args('status', { type: () => SubscriptionStatus }) status: SubscriptionStatus,
+  ): Promise<Subscription> {
+    return this.subscriptionsService.adminUpdateSubscriptionStatus(
+      subscriptionId,
+      status,
+    );
+  }
 }

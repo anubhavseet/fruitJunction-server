@@ -691,4 +691,22 @@ export class SubscriptionsService implements OnModuleInit {
 
     return delivery;
   }
+
+  async adminUpdateSubscriptionStatus(
+    subscriptionId: string,
+    status: SubscriptionStatus,
+  ): Promise<Subscription> {
+    const sub = await this.subscriptionRepository.findOne({
+      where: { id: subscriptionId },
+      relations: { plan: true, user: true, deliveries: true },
+    });
+    if (!sub) {
+      throw new NotFoundException('Subscription not found');
+    }
+
+    sub.status = status;
+    await this.subscriptionRepository.save(sub);
+    this.logger.log(`Admin updated subscription #${sub.id} status to ${status}`);
+    return this.refreshSubscriptionCounters(sub.id);
+  }
 }

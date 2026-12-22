@@ -23,6 +23,13 @@ type Address {
   state: String!
 }
 
+"""Admin payload to update a user role or active status"""
+input AdminUpdateUserInput {
+  isActive: Boolean
+  role: UserRole
+  userId: ID!
+}
+
 """Response returned after successful authentication"""
 type AuthResponse {
   message: String!
@@ -204,6 +211,12 @@ type Mutation {
 
   """Update status or rider for a daily delivery (Admin only)"""
   adminUpdateDeliveryStatus(input: UpdateSubscriptionDeliveryInput!): SubscriptionDelivery!
+
+  """Update subscription lifecycle status (Admin only)"""
+  adminUpdateSubscriptionStatus(status: SubscriptionStatus!, subscriptionId: ID!): Subscription!
+
+  """Update user role or active status (Admin only)"""
+  adminUpdateUser(input: AdminUpdateUserInput!): User!
 
   """Cancel an unpaid pending subscription"""
   cancelSubscription(subscriptionId: ID!): Subscription!

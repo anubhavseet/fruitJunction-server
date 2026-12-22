@@ -7,11 +7,12 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcrypt';
-import { User } from './entities/users.entity';
+import { User, UserRole } from './entities/users.entity';
 import { Address } from './entities/address.entity';
 import { CreateUserInput } from './dto/createUser.dto';
 import { UpdateUserInput } from './dto/updateuser.dto';
 import { CreateAddressInput } from './dto/create-address.input';
+import { AdminUpdateUserInput } from './dto/admin-update-user.input';
 
 @Injectable()
 export class UserService {
@@ -95,6 +96,31 @@ export class UserService {
     }
 
     return this.userRepository.save(user);
+  }
+
+  async adminUpdateUser(
+    input: AdminUpdateUserInput,
+    actingAdminId: string,
+  ): Promise<User> {
+    const user = await this.findById(input.userId);
+
+    if (user.userId === actingAdminId) {
+      if (input.role && input.role !== UserRole.ADMIN) {
+        throw new ConflictException('You cannot remove your own admin role');
+      }
+      if (input.isActive === false) {
+        throw new ConflictException('You cannot deactivate your own account');
+      }
+    }
+
+    if (input.role !== undefined) user.role = input.role;
+    if (input.isActive !== undefined) user.isActive = input.isActive;
+
+    const saved = await this.userRepository.save(user);
+    this.logger.log(
+      `Admin ${actingAdminId} updated user ${saved.email} (role=${saved.role}, isActive=${saved.isActive})`,
+    );
+    return saved;
   }
 
   async validatePassword(user: User, password: string): Promise<boolean> {

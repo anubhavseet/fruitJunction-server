@@ -5,6 +5,7 @@ import { User } from './entities/users.entity';
 import { Address } from './entities/address.entity';
 import { UpdateUserInput } from './dto/updateuser.dto';
 import { CreateAddressInput } from './dto/create-address.input';
+import { AdminUpdateUserInput } from './dto/admin-update-user.input';
 import { GqlAuthGuard } from '../auth/guards/gql-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -26,6 +27,16 @@ export class UserResolver {
     @Roles(UserRole.ADMIN)
     async getUsers(): Promise<User[]> {
         return this.userService.findAll();
+    }
+
+    @Mutation(() => User, { description: 'Update user role or active status (Admin only)' })
+    @UseGuards(GqlAuthGuard, RolesGuard)
+    @Roles(UserRole.ADMIN)
+    async adminUpdateUser(
+        @CurrentUser() admin: User,
+        @Args('input') input: AdminUpdateUserInput,
+    ): Promise<User> {
+        return this.userService.adminUpdateUser(input, admin.userId);
     }
 
     @Mutation(() => User, { description: 'Update current user profile' })
