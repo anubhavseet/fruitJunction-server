@@ -7,6 +7,7 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { Order, PaymentStatus } from '../../orders/entities/order.entity';
 import { Subscription } from '../../subscriptions/entities/subscription.entity';
@@ -24,6 +25,11 @@ registerEnumType(PaymentType, {
 
 @ObjectType({ description: 'Payment transaction record' })
 @Entity('payments')
+@Index('IDX_payments_razorpayOrderId_unique', ['razorpayOrderId'], { unique: true })
+@Index('IDX_payments_razorpayPaymentId_unique', ['razorpayPaymentId'], {
+  unique: true,
+  where: '"razorpayPaymentId" IS NOT NULL',
+})
 export class Payment {
   @Field(() => ID)
   @PrimaryGeneratedColumn('uuid')
@@ -55,6 +61,38 @@ export class Payment {
 
   @Column({ type: 'text', nullable: true })
   razorpaySignature?: string;
+
+  @Field(() => String, { nullable: true })
+  @Column({ type: 'varchar', length: 32, nullable: true })
+  gatewayMethod?: string;
+
+  @Field(() => String, { nullable: true })
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  failureCode?: string;
+
+  @Field(() => String, { nullable: true })
+  @Column({ type: 'text', nullable: true })
+  failureReason?: string;
+
+  @Field(() => Float, { defaultValue: 0 })
+  @Column({ type: 'decimal', precision: 10, scale: 2, default: 0 })
+  amountRefunded: number;
+
+  @Field(() => String, { nullable: true })
+  @Column({ type: 'text', nullable: true })
+  razorpayRefundId?: string;
+
+  @Field(() => Date, { nullable: true })
+  @Column({ type: 'timestamptz', nullable: true })
+  capturedAt?: Date;
+
+  @Field(() => Boolean, { defaultValue: false })
+  @Column({ type: 'boolean', default: false })
+  needsManualReview: boolean;
+
+  @Field(() => String, { nullable: true })
+  @Column({ type: 'text', nullable: true })
+  reviewNote?: string;
 
   @Field(() => PaymentStatus)
   @Column({

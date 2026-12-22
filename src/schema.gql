@@ -336,13 +336,21 @@ enum OrderStatus {
 """Payment transaction record"""
 type Payment {
   amount: Float!
+  amountRefunded: Float!
+  capturedAt: DateTime
   createdAt: DateTime!
   currency: String!
+  failureCode: String
+  failureReason: String
+  gatewayMethod: String
   id: ID!
+  needsManualReview: Boolean!
   orderId: ID
   paymentType: PaymentType!
   razorpayOrderId: String!
   razorpayPaymentId: String
+  razorpayRefundId: String
+  reviewNote: String
   status: PaymentStatus!
   subscriptionId: ID
   updatedAt: DateTime!
@@ -499,6 +507,11 @@ type Query {
 
   """Get all users (admin only)"""
   users: [User!]!
+
+  """
+  List recent Razorpay webhook deliveries for audit/debugging (Admin only)
+  """
+  webhookEvents(limit: Int = 50): [WebhookEvent!]!
 }
 
 """Customer subscription record"""
@@ -703,4 +716,25 @@ input VerifySubscriptionPaymentInput {
   razorpayPaymentId: String!
   razorpaySignature: String!
   subscriptionId: ID!
+}
+
+"""Audit & idempotency record for Razorpay webhook deliveries"""
+type WebhookEvent {
+  createdAt: DateTime!
+  errorMessage: String
+  eventId: String!
+  eventType: String!
+  id: ID!
+  processedAt: DateTime
+  razorpayOrderId: String
+  razorpayPaymentId: String
+  status: WebhookEventStatus!
+}
+
+"""Processing status for an incoming Razorpay webhook event"""
+enum WebhookEventStatus {
+  FAILED
+  IGNORED
+  PROCESSED
+  RECEIVED
 }

@@ -15,6 +15,7 @@ jest.mock('typeorm', () => ({
   OneToMany: () => () => {},
   JoinColumn: () => () => {},
   Index: () => () => {},
+  Unique: () => () => {},
   BeforeInsert: () => () => {},
   BeforeUpdate: () => () => {},
 }));
@@ -246,8 +247,37 @@ describe('PaymentsService', () => {
         paymentStatus: PaymentStatus.PAID,
         status: OrderStatus.CONFIRMED,
         razorpayPaymentId: 'pay_live_42',
+        onlyAdvanceFromPending: true,
       }),
     );
+  });
+
+  it('verifies Razorpay webhook raw-body signatures strictly', () => {
+    const whSecret = 'whsec_strong_test_secret';
+    const service = new PaymentsService(
+      paymentRepo,
+      ordersService,
+      createConfig({
+        RAZORPAY_KEY_ID: keyId,
+        RAZORPAY_KEY_SECRET: secret,
+        RAZORPAY_WEBHOOK_SECRET: whSecret,
+      }),
+    );
+    expect(service.isWebhookConfigured()).toBe(true);
+
+    const rawBody = Buffer.from(JSON.stringify({ event: 'payment.captured' }), 'utf8');
+    const validSig = crypto.createHmac('sha256', whSecret).update(rawBody).digest('hex');
+    expect(service.verifyWebhookSignature(rawBody, validSig)).toBe(true);
+    expect(service.verifyWebhookSignature(rawBody, 'bad_signature')).toBe(false);
+    expect(service.verifyWebhookSignature(Buffer.from('tampered'), validSig)).toBe(false);
+
+    const unconfigured = new PaymentsService(
+      paymentRepo,
+      ordersService,
+      createConfig({ RAZORPAY_KEY_ID: keyId, RAZORPAY_KEY_SECRET: secret }),
+    );
+    expect(unconfigured.isWebhookConfigured()).toBe(false);
+    expect(unconfigured.verifyWebhookSignature(rawBody, validSig)).toBe(false);
   });
 
   it('uses simulation mode cleanly when Razorpay credentials are placeholders', async () => {

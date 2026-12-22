@@ -153,8 +153,10 @@ export class OrdersService {
     details: {
       razorpayOrderId?: string;
       razorpayPaymentId?: string;
+      paymentId?: string;
       paymentStatus?: PaymentStatus;
       status?: OrderStatus;
+      onlyAdvanceFromPending?: boolean;
     },
   ): Promise<Order> {
     const order = await this.orderRepository.findOne({
@@ -166,9 +168,34 @@ export class OrdersService {
     }
 
     if (details.razorpayOrderId) order.razorpayOrderId = details.razorpayOrderId;
-    if (details.razorpayPaymentId) order.razorpayPaymentId = details.razorpayPaymentId;
-    if (details.paymentStatus) order.paymentStatus = details.paymentStatus;
-    if (details.status) order.status = details.status;
+    if (details.razorpayPaymentId) {
+      order.razorpayPaymentId = details.razorpayPaymentId;
+      order.paymentId = details.paymentId || details.razorpayPaymentId;
+    } else if (details.paymentId) {
+      order.paymentId = details.paymentId;
+    }
+
+    if (details.paymentStatus) {
+      // Never downgrade an already-PAID order back to PENDING or FAILED
+      const isDowngrade =
+        order.paymentStatus === PaymentStatus.PAID &&
+        (details.paymentStatus === PaymentStatus.PENDING ||
+          details.paymentStatus === PaymentStatus.FAILED);
+      if (!isDowngrade) {
+        order.paymentStatus = details.paymentStatus;
+      }
+    }
+
+    if (details.status) {
+      if (details.onlyAdvanceFromPending) {
+        // Never regress PREPARING / OUT_FOR_DELIVERY / DELIVERED / CANCELLED
+        if (order.status === OrderStatus.PENDING) {
+          order.status = details.status;
+        }
+      } else {
+        order.status = details.status;
+      }
+    }
 
     await this.orderRepository.save(order);
     return this.findById(orderId);

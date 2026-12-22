@@ -168,6 +168,20 @@ export class SubscriptionsService implements OnModuleInit {
     return allowedDays.includes(code);
   }
 
+  getMinStartDateIso(allowedDays: string[] = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']): string {
+    const { dateStr: todayIst, hour } = this.getIstNowParts();
+    let cursor =
+      hour >= CUTOFF_HOUR_IST
+        ? this.addDays(todayIst, 2)
+        : this.addDays(todayIst, 1);
+    let safety = 0;
+    while (!this.isAllowedDay(cursor, allowedDays) && safety < 14) {
+      cursor = this.addDays(cursor, 1);
+      safety++;
+    }
+    return cursor;
+  }
+
   private generateDeliveryDates(
     startDate: string,
     count: number,
@@ -426,6 +440,140 @@ export class SubscriptionsService implements OnModuleInit {
     return sub;
   }
 
+  async activateSubscriptionFromVerifiedPayment(params: {
+    subscriptionId: string;
+    razorpayOrderId: string;
+    razorpayPaymentId: string;
+    manager?: {
+      getRepository: <T>(entity: new () => T) => Repository<any>;
+    };
+  }): Promise<{ subscription: Subscription; alreadyActive: boolean; cancelled: boolean }> {
+    const subRepo = params.manager
+      ? params.manager.getRepository(Subscription)
+      : this.subscriptionRepository;
+    const deliveryRepo = params.manager
+      ? params.manager.getRepository(SubscriptionDelivery)
+      : this.deliveryRepository;
+
+    const sub = await subRepo.findOne({
+      where: { id: params.subscriptionId },
+      relations: { plan: true, user: true, deliveries: true },
+    });
+    if (!sub) {
+      throw new NotFoundException('Subscription not found');
+    }
+
+    if (sub.status === SubscriptionStatus.CANCELLED) {
+      return { subscription: sub, alreadyActive: false, cancelled: true };
+    }
+
+    if (
+      sub.status === SubscriptionStatus.ACTIVE ||
+      sub.status === SubscriptionStatus.PAUSED ||
+      sub.status === SubscriptionStatus.COMPLETED
+    ) {
+      return { subscription: sub, alreadyActive: true, cancelled: false };
+    }
+
+    // Recompute startDate forward if delayed payment arrived after original startDate passed
+    const minStartDate = this.getMinStartDateIso(sub.plan.deliveryDays);
+    if (sub.startDate < minStartDate) {
+      sub.startDate = minStartDate;
+      this.logger.log(
+        `Rolled delayed subscription #${sub.id} startDate forward to ${minStartDate}`,
+      );
+    }
+
+    const dates = this.generateDeliveryDates(
+      sub.startDate,
+      sub.totalDeliveries,
+      sub.plan.deliveryDays,
+    );
+    if (dates.length > 0) {
+      sub.startDate = dates[0];
+      sub.endDate = dates[dates.length - 1];
+    }
+
+    sub.paymentStatus = PaymentStatus.PAID;
+    sub.razorpayOrderId = params.razorpayOrderId;
+    sub.razorpayPaymentId = params.razorpayPaymentId;
+    sub.status = SubscriptionStatus.ACTIVE;
+    await subRepo.save(sub);
+
+    // Generate daily delivery rows idempotently (safe under concurrent webhook + client verify)
+    if (!sub.deliveries || sub.deliveries.length === 0) {
+      const rows = dates.map((d) =>
+        deliveryRepo.create({
+          subscriptionId: sub.id,
+          deliveryDate: d,
+          status: DeliveryStatus.SCHEDULED,
+        }),
+      );
+      if (typeof deliveryRepo.createQueryBuilder === 'function') {
+        await deliveryRepo
+          .createQueryBuilder()
+          .insert()
+          .into(SubscriptionDelivery)
+          .values(rows)
+          .orIgnore()
+          .execute();
+      } else {
+        await deliveryRepo.save(rows);
+      }
+    }
+
+    const refreshed = params.manager
+      ? await this.refreshSubscriptionCountersWithRepo(sub.id, subRepo)
+      : await this.refreshSubscriptionCounters(sub.id);
+
+    return { subscription: refreshed, alreadyActive: false, cancelled: false };
+  }
+
+  private async refreshSubscriptionCountersWithRepo(
+    subscriptionId: string,
+    subRepo: Repository<Subscription>,
+  ): Promise<Subscription> {
+    const sub = await subRepo.findOne({
+      where: { id: subscriptionId },
+      relations: { deliveries: true, plan: true, user: true },
+    });
+    if (!sub) {
+      throw new NotFoundException(`Subscription #${subscriptionId} not found`);
+    }
+
+    const deliveredCount = sub.deliveries.filter(
+      (d) => d.status === DeliveryStatus.DELIVERED,
+    ).length;
+    const remainingCount = sub.deliveries.filter(
+      (d) =>
+        d.status === DeliveryStatus.SCHEDULED ||
+        d.status === DeliveryStatus.OUT_FOR_DELIVERY,
+    ).length;
+
+    sub.completedDeliveries = deliveredCount;
+    sub.remainingDeliveries = remainingCount;
+
+    const scheduledDates = sub.deliveries
+      .filter((d) => d.status !== DeliveryStatus.SKIPPED)
+      .map((d) => d.deliveryDate)
+      .sort();
+    if (scheduledDates.length > 0) {
+      sub.endDate = scheduledDates[scheduledDates.length - 1];
+    }
+
+    if (
+      sub.status === SubscriptionStatus.ACTIVE &&
+      remainingCount === 0 &&
+      deliveredCount >= sub.totalDeliveries
+    ) {
+      sub.status = SubscriptionStatus.COMPLETED;
+    }
+
+    await subRepo.save(sub);
+    sub.deliveries.sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate));
+    return sub;
+  }
+
   async verifySubscriptionPayment(
     userId: string,
     input: VerifySubscriptionPaymentInput,
@@ -449,6 +597,12 @@ export class SubscriptionsService implements OnModuleInit {
       return this.refreshSubscriptionCounters(sub.id);
     }
 
+    if (sub.status === SubscriptionStatus.CANCELLED) {
+      throw new BadRequestException(
+        'This subscription was cancelled. Please start a new subscription.',
+      );
+    }
+
     try {
       await this.paymentsService.confirmSubscriptionPayment({
         subscriptionId: sub.id,
@@ -464,36 +618,27 @@ export class SubscriptionsService implements OnModuleInit {
         err instanceof BadRequestException &&
         err.message === 'Invalid payment signature'
       ) {
-        sub.paymentStatus = PaymentStatus.FAILED;
-        await this.subscriptionRepository.save(sub);
+        if (sub.paymentStatus !== PaymentStatus.PAID) {
+          sub.paymentStatus = PaymentStatus.FAILED;
+          await this.subscriptionRepository.save(sub);
+        }
       }
       throw err;
     }
 
-    sub.paymentStatus = PaymentStatus.PAID;
-    sub.razorpayOrderId = input.razorpayOrderId;
-    sub.razorpayPaymentId = input.razorpayPaymentId;
-    sub.status = SubscriptionStatus.ACTIVE;
-    await this.subscriptionRepository.save(sub);
+    const result = await this.activateSubscriptionFromVerifiedPayment({
+      subscriptionId: sub.id,
+      razorpayOrderId: input.razorpayOrderId,
+      razorpayPaymentId: input.razorpayPaymentId,
+    });
 
-    // Generate daily delivery rows once
-    if (!sub.deliveries || sub.deliveries.length === 0) {
-      const dates = this.generateDeliveryDates(
-        sub.startDate,
-        sub.totalDeliveries,
-        sub.plan.deliveryDays,
+    if (result.cancelled) {
+      throw new BadRequestException(
+        'Subscription was cancelled while verifying payment. Please contact support for a refund.',
       );
-      const rows = dates.map((d) =>
-        this.deliveryRepository.create({
-          subscriptionId: sub.id,
-          deliveryDate: d,
-          status: DeliveryStatus.SCHEDULED,
-        }),
-      );
-      await this.deliveryRepository.save(rows);
     }
 
-    return this.refreshSubscriptionCounters(sub.id);
+    return result.subscription;
   }
 
   async skipSubscriptionDay(

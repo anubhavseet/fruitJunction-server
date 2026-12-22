@@ -37,7 +37,9 @@ export class PaymentsService {
   private razorpay: Razorpay | null = null;
   private readonly keyId: string;
   private readonly keySecret: string;
+  private readonly webhookSecret: string;
   private readonly configured: boolean;
+  private readonly webhookConfigured: boolean;
 
   constructor(
     @InjectRepository(Payment)
@@ -47,11 +49,16 @@ export class PaymentsService {
   ) {
     this.keyId = (this.configService.get<string>('RAZORPAY_KEY_ID') ?? '').trim();
     this.keySecret = (this.configService.get<string>('RAZORPAY_KEY_SECRET') ?? '').trim();
+    this.webhookSecret = (
+      this.configService.get<string>('RAZORPAY_WEBHOOK_SECRET') ?? ''
+    ).trim();
 
     this.configured =
       !isPlaceholderCredential(this.keyId) &&
       !isPlaceholderCredential(this.keySecret) &&
       (this.keyId.startsWith('rzp_test_') || this.keyId.startsWith('rzp_live_'));
+
+    this.webhookConfigured = !isPlaceholderCredential(this.webhookSecret);
 
     if (this.configured) {
       try {
@@ -70,10 +77,40 @@ export class PaymentsService {
         'Razorpay credentials are missing or placeholder; running in simulation mode',
       );
     }
+
+    if (this.webhookConfigured) {
+      this.logger.log('Razorpay webhook signature verification is enabled');
+    } else {
+      this.logger.warn(
+        'RAZORPAY_WEBHOOK_SECRET is not configured; webhook endpoint will reject requests until set',
+      );
+    }
   }
 
   isRazorpayConfigured(): boolean {
     return this.configured && this.razorpay !== null;
+  }
+
+  isWebhookConfigured(): boolean {
+    return this.webhookConfigured;
+  }
+
+  verifyWebhookSignature(rawBody: Buffer | string, signature: string): boolean {
+    if (!this.webhookConfigured || !signature || !rawBody) {
+      return false;
+    }
+
+    const generatedSignature = crypto
+      .createHmac('sha256', this.webhookSecret)
+      .update(rawBody)
+      .digest('hex');
+
+    const expectedBuf = Buffer.from(generatedSignature, 'utf8');
+    const receivedBuf = Buffer.from(signature, 'utf8');
+    if (expectedBuf.length !== receivedBuf.length) {
+      return false;
+    }
+    return crypto.timingSafeEqual(expectedBuf, receivedBuf);
   }
 
   private isSimulatedOrderId(razorpayOrderId: string): boolean {
@@ -260,15 +297,50 @@ export class PaymentsService {
     }
 
     if (!isValid) {
-      payment.status = PaymentStatus.FAILED;
-      payment.razorpayPaymentId = input.razorpayPaymentId;
-      await this.paymentRepository.save(payment);
+      if (payment.status !== PaymentStatus.PAID) {
+        payment.status = PaymentStatus.FAILED;
+        payment.razorpayPaymentId = input.razorpayPaymentId;
+        payment.failureCode = 'INVALID_SIGNATURE';
+        payment.failureReason = 'Invalid payment signature';
+        await this.paymentRepository.save(payment);
+      }
+      if (order.paymentStatus === PaymentStatus.PENDING) {
+        await this.ordersService.updatePaymentInfo(order.id, {
+          paymentStatus: PaymentStatus.FAILED,
+        });
+      }
       throw new BadRequestException('Invalid payment signature');
+    }
+
+    if (order.status === OrderStatus.CANCELLED) {
+      payment.status = PaymentStatus.PAID;
+      payment.razorpayPaymentId = input.razorpayPaymentId;
+      payment.razorpaySignature = input.razorpaySignature;
+      payment.capturedAt = payment.capturedAt || new Date();
+      payment.failureCode = undefined;
+      payment.failureReason = undefined;
+      payment.needsManualReview = true;
+      payment.reviewNote = `Payment captured for cancelled order #${order.id.slice(0, 8)}`;
+      await this.paymentRepository.save(payment);
+      await this.ordersService.updatePaymentInfo(order.id, {
+        razorpayOrderId: input.razorpayOrderId,
+        razorpayPaymentId: input.razorpayPaymentId,
+        paymentStatus: PaymentStatus.PAID,
+      });
+      this.logger.warn(payment.reviewNote);
+      return {
+        success: true,
+        orderId: order.id,
+        paymentId: input.razorpayPaymentId,
+      };
     }
 
     payment.status = PaymentStatus.PAID;
     payment.razorpayPaymentId = input.razorpayPaymentId;
     payment.razorpaySignature = input.razorpaySignature;
+    payment.capturedAt = payment.capturedAt || new Date();
+    payment.failureCode = undefined;
+    payment.failureReason = undefined;
     await this.paymentRepository.save(payment);
 
     await this.ordersService.updatePaymentInfo(order.id, {
@@ -276,6 +348,7 @@ export class PaymentsService {
       razorpayPaymentId: input.razorpayPaymentId,
       paymentStatus: PaymentStatus.PAID,
       status: OrderStatus.CONFIRMED,
+      onlyAdvanceFromPending: true,
     });
 
     this.logger.log(`Payment verified for order #${order.id} (Payment: ${input.razorpayPaymentId})`);
@@ -388,9 +461,13 @@ export class PaymentsService {
     }
 
     if (!isValid) {
-      payment.status = PaymentStatus.FAILED;
-      payment.razorpayPaymentId = params.razorpayPaymentId;
-      await this.paymentRepository.save(payment);
+      if (payment.status !== PaymentStatus.PAID) {
+        payment.status = PaymentStatus.FAILED;
+        payment.razorpayPaymentId = params.razorpayPaymentId;
+        payment.failureCode = 'INVALID_SIGNATURE';
+        payment.failureReason = 'Invalid payment signature';
+        await this.paymentRepository.save(payment);
+      }
       throw new BadRequestException('Invalid payment signature');
     }
 
@@ -399,6 +476,9 @@ export class PaymentsService {
     payment.status = PaymentStatus.PAID;
     payment.razorpayPaymentId = params.razorpayPaymentId;
     payment.razorpaySignature = params.razorpaySignature;
+    payment.capturedAt = payment.capturedAt || new Date();
+    payment.failureCode = undefined;
+    payment.failureReason = undefined;
     await this.paymentRepository.save(payment);
 
     this.logger.log(

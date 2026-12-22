@@ -7,6 +7,7 @@ import {
   JoinColumn,
   UpdateDateColumn,
   Index,
+  Unique,
 } from 'typeorm';
 import { Subscription } from './subscription.entity';
 
@@ -26,6 +27,7 @@ registerEnumType(DeliveryStatus, {
 @ObjectType({ description: 'Individual daily delivery for a subscription' })
 @Entity('subscription_deliveries')
 @Index(['deliveryDate', 'status'])
+@Unique('UQ_subscription_deliveries_sub_date', ['subscriptionId', 'deliveryDate'])
 export class SubscriptionDelivery {
   @Field(() => ID)
   @PrimaryGeneratedColumn('uuid')

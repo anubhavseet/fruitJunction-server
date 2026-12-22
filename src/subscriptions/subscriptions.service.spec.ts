@@ -15,6 +15,7 @@ jest.mock('typeorm', () => ({
   OneToMany: () => () => {},
   JoinColumn: () => () => {},
   Index: () => () => {},
+  Unique: () => () => {},
   BeforeInsert: () => () => {},
   BeforeUpdate: () => () => {},
 }));
@@ -221,6 +222,37 @@ describe('SubscriptionsService + PaymentsService integration', () => {
     expect(subs[0].status).toBe(SubscriptionStatus.PENDING_PAYMENT);
     expect(subs[0].paymentStatus).toBe(PaymentStatus.FAILED);
     expect(deliveries).toHaveLength(0);
+  });
+
+  it('rolls a stale startDate forward when delayed payment activates subscription', async () => {
+    subs.push({
+      id: 'sub-stale',
+      userId: 'u-1',
+      planId: plan.id,
+      plan,
+      startDate: '2020-01-01',
+      endDate: '2020-01-08',
+      totalDeliveries: 7,
+      completedDeliveries: 0,
+      remainingDeliveries: 7,
+      status: SubscriptionStatus.PENDING_PAYMENT,
+      paymentStatus: PaymentStatus.PENDING,
+      razorpayOrderId: 'order_stale',
+      deliveries: [],
+    } as unknown as Subscription);
+
+    const minStart = service.getMinStartDateIso(plan.deliveryDays);
+    const res = await service.activateSubscriptionFromVerifiedPayment({
+      subscriptionId: 'sub-stale',
+      razorpayOrderId: 'order_stale',
+      razorpayPaymentId: 'pay_stale',
+    });
+
+    expect(res.cancelled).toBe(false);
+    expect(res.alreadyActive).toBe(false);
+    expect(res.subscription.status).toBe(SubscriptionStatus.ACTIVE);
+    expect(res.subscription.startDate >= minStart).toBe(true);
+    expect(deliveries).toHaveLength(7);
   });
 
   it('supports retrying payment and cancelling unpaid pending subscriptions', async () => {
