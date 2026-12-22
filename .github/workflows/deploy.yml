@@ -43,12 +43,12 @@ jobs:
             npm run build
 
             # Zero-downtime reload with PM2 (or start if not already running)
-            if pm2 describe fruit-junction-server > /dev/null 2>&1; then
+            if pm2 describe fruitjunction-backend > /dev/null 2>&1; then
               echo "==> Reloading running PM2 process..."
-              pm2 reload fruit-junction-server --update-env
+              pm2 reload fruitjunction-backend --update-env
             else
               echo "==> Starting new PM2 process..."
-              pm2 start dist/main.js --name "fruit-junction-server"
+              pm2 start dist/main.js --name "fruitjunction-backend"
             fi
 
             # Save PM2 process list so it survives reboots
