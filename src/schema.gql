@@ -129,6 +129,26 @@ input CreateProductInput {
   storage: String
 }
 
+"""Input for creating a new subscription"""
+input CreateSubscriptionInput {
+  deliveryAddress: String!
+  notes: String
+  pincode: String!
+  planId: ID!
+  startDate: String!
+  timeSlot: DeliveryTimeSlot! = SLOT_6_8_AM
+}
+
+"""Response returned after initiating a subscription checkout"""
+type CreateSubscriptionResponse {
+  """Amount in paise"""
+  amount: Int!
+  currency: String!
+  keyId: String!
+  razorpayOrderId: String!
+  subscription: Subscription!
+}
+
 """Data required to register a new user"""
 input CreateUserInput {
   email: String!
@@ -152,6 +172,21 @@ A date-time string at UTC, such as 2019-12-03T09:54:33Z, compliant with the date
 """
 scalar DateTime
 
+"""Daily scheduled delivery status"""
+enum DeliveryStatus {
+  DELIVERED
+  MISSED
+  OUT_FOR_DELIVERY
+  SCHEDULED
+  SKIPPED
+}
+
+"""Preferred morning delivery time window"""
+enum DeliveryTimeSlot {
+  SLOT_6_8_AM
+  SLOT_8_9_AM
+}
+
 """Login credentials"""
 input LoginInput {
   email: String!
@@ -165,6 +200,9 @@ type Mutation {
   """Add a product to the shopping cart"""
   addToCart(input: AddToCartInput!): Cart!
 
+  """Update status or rider for a daily delivery (Admin only)"""
+  adminUpdateDeliveryStatus(input: UpdateSubscriptionDeliveryInput!): SubscriptionDelivery!
+
   """Clear all items from cart"""
   clearCart: Cart!
 
@@ -177,6 +215,9 @@ type Mutation {
   """Create a new fruit or salad product (Admin only)"""
   createProduct(createProductInput: CreateProductInput!): Product!
 
+  """Initiate a new subscription checkout and Razorpay order"""
+  createSubscription(input: CreateSubscriptionInput!): CreateSubscriptionResponse!
+
   """Get an S3 presigned URL for direct image uploading"""
   getPresignedUploadUrl(fileType: String!, filename: String!): PresignedUrlResponse!
 
@@ -185,6 +226,9 @@ type Mutation {
 
   """Logout and clear auth cookies"""
   logout: Boolean!
+
+  """Pause an active subscription"""
+  pauseSubscription(subscriptionId: ID!): Subscription!
 
   """Refresh access token"""
   refreshToken: AuthResponse!
@@ -201,6 +245,12 @@ type Mutation {
   """Delete a product by ID (Admin only)"""
   removeProduct(id: ID!): Boolean!
 
+  """Resume a paused subscription starting on resumeDate"""
+  resumeSubscription(resumeDate: String!, subscriptionId: ID!): Subscription!
+
+  """Skip a scheduled delivery day (8 PM IST cutoff) with auto rollover"""
+  skipSubscriptionDay(deliveryDate: String!, subscriptionId: ID!): Subscription!
+
   """Update item quantity in cart"""
   updateCartItem(input: UpdateCartItemInput!): Cart!
 
@@ -210,11 +260,17 @@ type Mutation {
   """Update an existing product (Admin only)"""
   updateProduct(updateProductInput: UpdateProductInput!): Product!
 
+  """Update preferred delivery time slot or notes"""
+  updateSubscriptionPreferences(input: UpdateSubscriptionPreferencesInput!): Subscription!
+
   """Update current user profile"""
   updateUser(input: UpdateUserInput!): User!
 
   """Verify Razorpay payment signature after client payment completion"""
   verifyPayment(input: VerifyPaymentInput!): VerifyPaymentResponse!
+
+  """Verify payment and activate subscription with daily schedule"""
+  verifySubscriptionPayment(input: VerifySubscriptionPaymentInput!): Subscription!
 }
 
 """Customer order entity"""
@@ -366,6 +422,12 @@ type Product {
 }
 
 type Query {
+  """List morning deliveries for a specific date (Admin only)"""
+  adminDailyDeliveries(date: String!, pincode: String): [SubscriptionDelivery!]!
+
+  """List all subscriptions (Admin only)"""
+  adminSubscriptions(pincode: String, status: SubscriptionStatus): [Subscription!]!
+
   """Get all system orders (Admin only)"""
   allOrders: [Order!]!
 
@@ -387,6 +449,9 @@ type Query {
   """Get orders of the authenticated user"""
   myOrders: [Order!]!
 
+  """Get subscriptions belonging to the logged-in user"""
+  mySubscriptions: [Subscription!]!
+
   """Get order details by ID"""
   order(id: ID!): Order!
 
@@ -396,8 +461,78 @@ type Query {
   """Retrieve all products with optional category filter"""
   products(category: String): [Product!]!
 
+  """Get a single active subscription plan by slug"""
+  subscriptionPlan(slug: String!): SubscriptionPlan!
+
+  """Get all active subscription plans"""
+  subscriptionPlans: [SubscriptionPlan!]!
+
   """Get all users (admin only)"""
   users: [User!]!
+}
+
+"""Customer subscription record"""
+type Subscription {
+  amountPaid: Float!
+  completedDeliveries: Int!
+  createdAt: DateTime!
+  deliveries: [SubscriptionDelivery!]!
+  deliveryAddress: String!
+  endDate: String!
+  id: ID!
+  notes: String
+  paymentStatus: PaymentStatus!
+  pincode: String!
+  plan: SubscriptionPlan!
+  razorpayOrderId: String
+  razorpayPaymentId: String
+  remainingDeliveries: Int!
+  startDate: String!
+  status: SubscriptionStatus!
+  timeSlot: DeliveryTimeSlot!
+  totalDeliveries: Int!
+  updatedAt: DateTime!
+  user: User!
+}
+
+"""Individual daily delivery for a subscription"""
+type SubscriptionDelivery {
+  assignedRider: String
+  deliveryDate: String!
+  id: ID!
+  proofNote: String
+  status: DeliveryStatus!
+  subscription: Subscription!
+  updatedAt: DateTime!
+}
+
+"""Available subscription plan template"""
+type SubscriptionPlan {
+  badge: String
+  createdAt: DateTime!
+  deliveryDays: [String!]!
+  description: String!
+  durationDays: Int!
+  features: [String!]!
+  id: ID!
+  isActive: Boolean!
+  name: String!
+  periodLabel: String!
+  popular: Boolean!
+  price: Float!
+  slug: String!
+  sortOrder: Int!
+  tag: String
+  updatedAt: DateTime!
+}
+
+"""Lifecycle status of a customer subscription"""
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELLED
+  COMPLETED
+  PAUSED
+  PENDING_PAYMENT
 }
 
 """Data required to update quantity of an item in the cart"""
@@ -473,6 +608,21 @@ input UpdateProductInput {
   storage: String
 }
 
+"""Admin update payload for a single daily delivery"""
+input UpdateSubscriptionDeliveryInput {
+  assignedRider: String
+  deliveryId: ID!
+  proofNote: String
+  status: DeliveryStatus!
+}
+
+"""Customer preference updates for an existing subscription"""
+input UpdateSubscriptionPreferencesInput {
+  notes: String
+  subscriptionId: ID!
+  timeSlot: DeliveryTimeSlot
+}
+
 """Data for updating an existing user profile"""
 input UpdateUserInput {
   email: String
@@ -515,4 +665,12 @@ type VerifyPaymentResponse {
   orderId: String!
   paymentId: String
   success: Boolean!
+}
+
+"""Payload to verify Razorpay subscription checkout payment"""
+input VerifySubscriptionPaymentInput {
+  razorpayOrderId: String!
+  razorpayPaymentId: String!
+  razorpaySignature: String!
+  subscriptionId: ID!
 }
