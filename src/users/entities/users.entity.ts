@@ -52,6 +52,14 @@ export class User {
     @Column({ default: true })
     isActive: boolean;
 
+    @Field(() => Boolean, { defaultValue: true })
+    @Column({ default: true })
+    whatsappOptIn: boolean;
+
+    @Field(() => Date, { nullable: true })
+    @Column({ type: 'timestamptz', nullable: true })
+    whatsappOptInAt?: Date | null;
+
     @Field(() => [Address], { nullable: true })
     @OneToMany(() => Address, (address) => address.user, {
         cascade: true,

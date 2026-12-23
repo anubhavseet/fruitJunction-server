@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import {
@@ -12,6 +12,7 @@ import {
   SubscriptionStatus,
 } from '../subscriptions/entities/subscription.entity';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { WhatsAppService } from '../whatsapp/whatsapp.service';
 
 export interface WebhookProcessResult {
   received: boolean;
@@ -30,6 +31,8 @@ export class WebhooksService {
     private readonly webhookEventRepo: Repository<WebhookEvent>,
     private readonly dataSource: DataSource,
     private readonly subscriptionsService: SubscriptionsService,
+    @Optional()
+    private readonly whatsappService?: WhatsAppService,
   ) {}
 
   async getRecentEvents(limit = 50): Promise<WebhookEvent[]> {
@@ -318,6 +321,7 @@ export class WebhooksService {
         targetOrder.status = OrderStatus.CONFIRMED;
       }
       await orderRepo.save(targetOrder);
+      this.whatsappService?.notifyOrderConfirmed(targetOrder);
       this.logger.log(
         `Webhook confirmed order #${targetOrder.id} (payment=${razorpayPaymentId})`,
       );
@@ -487,6 +491,7 @@ export class WebhooksService {
             order.status = OrderStatus.CANCELLED;
           }
           await orderRepo.save(order);
+          this.whatsappService?.notifyOrderStatusChanged(order);
         }
       }
 

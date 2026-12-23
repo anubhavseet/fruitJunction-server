@@ -3,6 +3,7 @@ import {
   BadRequestException,
   NotFoundException,
   InternalServerErrorException,
+  Optional,
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -13,6 +14,7 @@ import * as crypto from 'crypto';
 import { Payment, PaymentType } from './entities/payment.entity';
 import { OrdersService } from '../orders/orders.service';
 import { PaymentStatus, OrderStatus } from '../orders/entities/order.entity';
+import { WhatsAppService } from '../whatsapp/whatsapp.service';
 import { PaymentOrderResponse } from './dto/payment-order.response';
 import { VerifyPaymentInput } from './dto/verify-payment.input';
 import { VerifyPaymentResponse } from './dto/verify-payment.response';
@@ -46,6 +48,8 @@ export class PaymentsService {
     private readonly paymentRepository: Repository<Payment>,
     private readonly ordersService: OrdersService,
     private readonly configService: ConfigService,
+    @Optional()
+    private readonly whatsappService?: WhatsAppService,
   ) {
     this.keyId = (this.configService.get<string>('RAZORPAY_KEY_ID') ?? '').trim();
     this.keySecret = (this.configService.get<string>('RAZORPAY_KEY_SECRET') ?? '').trim();
@@ -343,13 +347,17 @@ export class PaymentsService {
     payment.failureReason = undefined;
     await this.paymentRepository.save(payment);
 
-    await this.ordersService.updatePaymentInfo(order.id, {
+    const updatedOrder = await this.ordersService.updatePaymentInfo(order.id, {
       razorpayOrderId: input.razorpayOrderId,
       razorpayPaymentId: input.razorpayPaymentId,
       paymentStatus: PaymentStatus.PAID,
       status: OrderStatus.CONFIRMED,
       onlyAdvanceFromPending: true,
     });
+
+    if (updatedOrder) {
+      this.whatsappService?.notifyOrderConfirmed(updatedOrder);
+    }
 
     this.logger.log(`Payment verified for order #${order.id} (Payment: ${input.razorpayPaymentId})`);
 

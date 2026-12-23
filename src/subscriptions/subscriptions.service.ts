@@ -4,6 +4,7 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  Optional,
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -19,6 +20,7 @@ import {
 } from './entities/subscription-delivery.entity';
 import { PaymentStatus } from '../orders/entities/order.entity';
 import { PaymentsService } from '../payments/payments.service';
+import { WhatsAppService } from '../whatsapp/whatsapp.service';
 import { CreateSubscriptionInput } from './dto/create-subscription.input';
 import { CreateSubscriptionResponse } from './dto/create-subscription.response';
 import { VerifySubscriptionPaymentInput } from './dto/verify-subscription-payment.input';
@@ -40,6 +42,8 @@ export class SubscriptionsService implements OnModuleInit {
     @InjectRepository(SubscriptionDelivery)
     private readonly deliveryRepository: Repository<SubscriptionDelivery>,
     private readonly paymentsService: PaymentsService,
+    @Optional()
+    private readonly whatsappService?: WhatsAppService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -526,6 +530,7 @@ export class SubscriptionsService implements OnModuleInit {
       ? await this.refreshSubscriptionCountersWithRepo(sub.id, subRepo)
       : await this.refreshSubscriptionCounters(sub.id);
 
+    this.whatsappService?.notifySubscriptionActivated(refreshed);
     return { subscription: refreshed, alreadyActive: false, cancelled: false };
   }
 
@@ -687,7 +692,9 @@ export class SubscriptionsService implements OnModuleInit {
     });
     await this.deliveryRepository.save(rollover);
 
-    return this.refreshSubscriptionCounters(sub.id);
+    const refreshed = await this.refreshSubscriptionCounters(sub.id);
+    this.whatsappService?.notifySubscriptionDaySkipped(refreshed, deliveryDate);
+    return refreshed;
   }
 
   async pauseSubscription(
@@ -706,7 +713,9 @@ export class SubscriptionsService implements OnModuleInit {
 
     sub.status = SubscriptionStatus.PAUSED;
     await this.subscriptionRepository.save(sub);
-    return this.refreshSubscriptionCounters(sub.id);
+    const refreshed = await this.refreshSubscriptionCounters(sub.id);
+    this.whatsappService?.notifySubscriptionPaused(refreshed);
+    return refreshed;
   }
 
   async resumeSubscription(
@@ -749,7 +758,9 @@ export class SubscriptionsService implements OnModuleInit {
 
     sub.status = SubscriptionStatus.ACTIVE;
     await this.subscriptionRepository.save(sub);
-    return this.refreshSubscriptionCounters(sub.id);
+    const refreshed = await this.refreshSubscriptionCounters(sub.id);
+    this.whatsappService?.notifySubscriptionResumed(refreshed, effectiveStart);
+    return refreshed;
   }
 
   async updatePreferences(
@@ -833,6 +844,7 @@ export class SubscriptionsService implements OnModuleInit {
 
     await this.deliveryRepository.save(delivery);
     await this.refreshSubscriptionCounters(delivery.subscriptionId);
+    this.whatsappService?.notifySubscriptionDropUpdate(delivery);
 
     return delivery;
   }

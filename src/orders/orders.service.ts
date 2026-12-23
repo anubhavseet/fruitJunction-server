@@ -3,6 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  Optional,
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -10,6 +11,7 @@ import { Repository } from 'typeorm';
 import { Order, OrderStatus, PaymentStatus, PaymentMethod } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { CartService } from '../cart/cart.service';
+import { WhatsAppService } from '../whatsapp/whatsapp.service';
 import { CreateOrderInput } from './dto/create-order.input';
 import { UpdateOrderStatusInput } from './dto/update-order-status.input';
 
@@ -23,6 +25,8 @@ export class OrdersService {
     @InjectRepository(OrderItem)
     private readonly orderItemRepository: Repository<OrderItem>,
     private readonly cartService: CartService,
+    @Optional()
+    private readonly whatsappService?: WhatsAppService,
   ) {}
 
   async createOrderFromCart(
@@ -74,7 +78,11 @@ export class OrdersService {
       `Order #${savedOrder.id} created for user ${userId} with total ₹${totalAmount}`,
     );
 
-    return this.findById(savedOrder.id);
+    const createdOrder = await this.findById(savedOrder.id);
+    if (input.paymentMethod === PaymentMethod.CASH_ON_DELIVERY) {
+      this.whatsappService?.notifyOrderConfirmed(createdOrder);
+    }
+    return createdOrder;
   }
 
   async findUserOrders(userId: string): Promise<Order[]> {
@@ -145,7 +153,11 @@ export class OrdersService {
 
     await this.orderRepository.save(order);
     this.logger.log(`Order #${order.id} status updated to ${order.status}`);
-    return this.findById(order.id);
+    const updatedOrder = await this.findById(order.id);
+    if (input.status) {
+      this.whatsappService?.notifyOrderStatusChanged(updatedOrder);
+    }
+    return updatedOrder;
   }
 
   async updatePaymentInfo(
