@@ -4,6 +4,8 @@ import { ValidationPipe, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
+import type { NextFunction, Request, Response } from 'express';
+import type { CorsOptions } from '@nestjs/common/interfaces/external/cors-options.interface';
 import { join } from 'path';
 import * as fs from 'fs';
 
@@ -45,23 +47,70 @@ async function bootstrap() {
     'http://localhost:3000',
   ];
 
-  app.enableCors({
-    origin: (origin, callback) => {
-      // Allow requests with no origin (e.g. mobile apps, curl, server-to-server)
-      if (!origin) return callback(null, true);
-      if (
+  // Allow public read-only blog feed from browser extensions without weakening credentialed CORS
+  app.use(
+    '/api/blog/posts',
+    (req: Request, res: Response, next: NextFunction) => {
+      if (req.method === 'GET' || req.method === 'OPTIONS') {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
+        if (req.method === 'OPTIONS') {
+          res.status(204).end();
+          return;
+        }
+        next();
+        return;
+      }
+      next();
+    },
+  );
+
+  app.enableCors(
+    (
+      req: Request,
+      callback: (err: Error | null, options: CorsOptions) => void,
+    ) => {
+      const origin = req.header('Origin');
+      const isPublicBlogFeed =
+        (req.path === '/api/blog/posts' ||
+          Boolean(req.originalUrl?.startsWith('/api/blog/posts'))) &&
+        (req.method === 'GET' || req.method === 'OPTIONS');
+
+      if (isPublicBlogFeed) {
+        return callback(null, {
+          origin: '*',
+          credentials: false,
+          methods: ['GET', 'OPTIONS'],
+          allowedHeaders: ['Content-Type', 'Accept'],
+        });
+      }
+
+      const isAllowed =
+        !origin ||
         allowedOrigins.includes(origin) ||
         origin.endsWith('.fruitjunction.in') ||
-        origin.endsWith('.vercel.app')
-      ) {
-        return callback(null, true);
+        origin.endsWith('.vercel.app');
+
+      if (isAllowed) {
+        return callback(null, {
+          origin: origin || true,
+          credentials: true,
+          methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+          allowedHeaders: [
+            'Content-Type',
+            'Authorization',
+            'Accept',
+            'Apollo-Require-Preflight',
+          ],
+        });
       }
-      return callback(new Error(`Origin ${origin} not allowed by CORS`));
+
+      return callback(new Error(`Origin ${origin} not allowed by CORS`), {
+        origin: false,
+      });
     },
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'Apollo-Require-Preflight'],
-  });
+  );
 
   await app.listen(port);
   logger.log(`Fruit Junction API is running on: http://localhost:${port}`);
