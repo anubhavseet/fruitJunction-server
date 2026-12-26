@@ -15,6 +15,7 @@ import { AdminModule } from './admin/admin.module';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 import { WhatsAppModule } from './whatsapp/whatsapp.module';
+import { BlogModule } from './blog/blog.module';
 
 @Module({
   imports: [
@@ -59,6 +60,7 @@ import { WhatsAppModule } from './whatsapp/whatsapp.module';
     SubscriptionsModule,
     WebhooksModule,
     WhatsAppModule,
+    BlogModule,
   ],
 })
 export class AppModule { }
