@@ -43,9 +43,17 @@ const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
 export const WHATSAPP_TEMPLATES: WhatsAppTemplateInfo[] = [
   {
+    name: 'hello_world',
+    label: 'Meta Test (hello_world)',
+    description:
+      'Meta built-in starter template (en_US) — use to verify delivery immediately',
+    placeholders: [],
+  },
+  {
     name: 'fj_order_confirmed',
     label: 'Order Confirmed',
-    description: 'Sent when a COD order is placed or Razorpay payment is captured',
+    description:
+      'Sent when a COD order is placed or Razorpay payment is captured',
     placeholders: ['Customer Name', 'Order ID', 'Total (₹)', 'Payment Status'],
   },
   {
@@ -105,12 +113,15 @@ export const WHATSAPP_TEMPLATES: WhatsAppTemplateInfo[] = [
   {
     name: 'fj_support_followup',
     label: 'Support Follow-up',
-    description: 'General template to initiate a chat outside the 24-hour window',
+    description:
+      'General template to initiate a chat outside the 24-hour window',
     placeholders: ['Customer Name', 'Message'],
   },
 ];
 
-export function normalizeIndianPhone(raw: string | number | null | undefined): string | null {
+export function normalizeIndianPhone(
+  raw: string | number | null | undefined,
+): string | null {
   if (raw === null || raw === undefined) return null;
   const digits = String(raw).replace(/\D/g, '');
   if (digits.length === 10) return `91${digits}`;
@@ -140,7 +151,9 @@ export class WhatsAppService {
   private readonly verifyToken: string;
   private readonly appSecret: string;
   private readonly apiVersion: string;
-  private readonly webhookUrl = 'https://api.fruitjunction.in/api/whatsapp/webhook';
+  private readonly defaultTemplateLanguage: string;
+  private readonly webhookUrl =
+    'https://api.fruitjunction.in/api/whatsapp/webhook';
 
   constructor(
     @InjectRepository(WhatsAppConversation)
@@ -158,12 +171,28 @@ export class WhatsAppService {
     private readonly configService: ConfigService,
   ) {
     this.enabled =
-      (this.configService.get<string>('WHATSAPP_ENABLED') ?? 'false').toLowerCase() === 'true';
-    this.phoneNumberId = (this.configService.get<string>('WHATSAPP_PHONE_NUMBER_ID') ?? '').trim();
-    this.accessToken = (this.configService.get<string>('WHATSAPP_ACCESS_TOKEN') ?? '').trim();
-    this.verifyToken = (this.configService.get<string>('WHATSAPP_VERIFY_TOKEN') ?? '').trim();
-    this.appSecret = (this.configService.get<string>('WHATSAPP_APP_SECRET') ?? '').trim();
-    this.apiVersion = (this.configService.get<string>('WHATSAPP_API_VERSION') ?? 'v22.0').trim();
+      (
+        this.configService.get<string>('WHATSAPP_ENABLED') ?? 'false'
+      ).toLowerCase() === 'true';
+    this.phoneNumberId = (
+      this.configService.get<string>('WHATSAPP_PHONE_NUMBER_ID') ?? ''
+    ).trim();
+    this.accessToken = (
+      this.configService.get<string>('WHATSAPP_ACCESS_TOKEN') ?? ''
+    ).trim();
+    this.verifyToken = (
+      this.configService.get<string>('WHATSAPP_VERIFY_TOKEN') ?? ''
+    ).trim();
+    this.appSecret = (
+      this.configService.get<string>('WHATSAPP_APP_SECRET') ?? ''
+    ).trim();
+    this.apiVersion = (
+      this.configService.get<string>('WHATSAPP_API_VERSION') ?? 'v22.0'
+    ).trim();
+    this.defaultTemplateLanguage =
+      (
+        this.configService.get<string>('WHATSAPP_TEMPLATE_LANGUAGE') ?? 'en'
+      ).trim() || 'en';
 
     if (this.isLiveConfigured()) {
       this.logger.log(`WhatsApp Cloud API enabled (${this.apiVersion})`);
@@ -182,12 +211,21 @@ export class WhatsAppService {
     );
   }
 
-  isWithin24HourWindow(conv: Pick<WhatsAppConversation, 'lastCustomerMessageAt'>): boolean {
+  isWithin24HourWindow(
+    conv: Pick<WhatsAppConversation, 'lastCustomerMessageAt'>,
+  ): boolean {
     if (!conv.lastCustomerMessageAt) return false;
-    return Date.now() - new Date(conv.lastCustomerMessageAt).getTime() <= TWENTY_FOUR_HOURS_MS;
+    return (
+      Date.now() - new Date(conv.lastCustomerMessageAt).getTime() <=
+      TWENTY_FOUR_HOURS_MS
+    );
   }
 
-  verifyWebhookHandshake(mode?: string, token?: string, challenge?: string): string | null {
+  verifyWebhookHandshake(
+    mode?: string,
+    token?: string,
+    challenge?: string,
+  ): string | null {
     if (!this.verifyToken || isPlaceholder(this.verifyToken)) return null;
     if (mode === 'subscribe' && token === this.verifyToken && challenge) {
       return challenge;
@@ -195,11 +233,18 @@ export class WhatsAppService {
     return null;
   }
 
-  verifyMetaSignature(rawBody: Buffer | string, signatureHeader?: string): boolean {
+  verifyMetaSignature(
+    rawBody: Buffer | string,
+    signatureHeader?: string,
+  ): boolean {
     if (!this.appSecret || isPlaceholder(this.appSecret)) {
       return false;
     }
-    if (!rawBody || !signatureHeader || !signatureHeader.startsWith('sha256=')) {
+    if (
+      !rawBody ||
+      !signatureHeader ||
+      !signatureHeader.startsWith('sha256=')
+    ) {
       return false;
     }
     const receivedHex = signatureHeader.slice('sha256='.length).trim();
@@ -222,7 +267,10 @@ export class WhatsAppService {
     const unreadRows = await this.convRepo.find({
       select: { id: true, unreadCount: true },
     });
-    const unreadTotal = unreadRows.reduce((sum, r) => sum + (r.unreadCount || 0), 0);
+    const unreadTotal = unreadRows.reduce(
+      (sum, r) => sum + (r.unreadCount || 0),
+      0,
+    );
 
     return {
       enabled: this.enabled,
@@ -251,7 +299,9 @@ export class WhatsAppService {
 
     let matchedUser: User | null = null;
     if (params.userId) {
-      matchedUser = await this.userRepo.findOne({ where: { userId: params.userId } });
+      matchedUser = await this.userRepo.findOne({
+        where: { userId: params.userId },
+      });
     } else if (!conv?.userId) {
       const last10 = waId.slice(-10);
       if (last10.length === 10 && /^\d+$/.test(last10)) {
@@ -281,7 +331,10 @@ export class WhatsAppService {
       conv.user = matchedUser;
       dirty = true;
     }
-    if (params.customerName && (!conv.customerName || conv.customerName === conv.waId)) {
+    if (
+      params.customerName &&
+      (!conv.customerName || conv.customerName === conv.waId)
+    ) {
       conv.customerName = params.customerName;
       dirty = true;
     }
@@ -291,7 +344,10 @@ export class WhatsAppService {
     return conv;
   }
 
-  async getConversations(filter?: string, search?: string): Promise<WhatsAppConversation[]> {
+  async getConversations(
+    filter?: string,
+    search?: string,
+  ): Promise<WhatsAppConversation[]> {
     const all = await this.convRepo.find({
       relations: { user: true },
       order: { lastMessageAt: 'DESC', createdAt: 'DESC' },
@@ -299,8 +355,13 @@ export class WhatsAppService {
 
     return all.filter((c) => {
       if (filter === 'UNREAD' && c.unreadCount <= 0) return false;
-      if (filter === 'OPEN' && c.status !== WhatsAppConversationStatus.OPEN) return false;
-      if (filter === 'RESOLVED' && c.status !== WhatsAppConversationStatus.RESOLVED) return false;
+      if (filter === 'OPEN' && c.status !== WhatsAppConversationStatus.OPEN)
+        return false;
+      if (
+        filter === 'RESOLVED' &&
+        c.status !== WhatsAppConversationStatus.RESOLVED
+      )
+        return false;
       const q = search?.trim().toLowerCase();
       if (!q) return true;
       return (
@@ -313,7 +374,10 @@ export class WhatsAppService {
     });
   }
 
-  async getMessages(conversationId: string, limit = 100): Promise<WhatsAppMessage[]> {
+  async getMessages(
+    conversationId: string,
+    limit = 100,
+  ): Promise<WhatsAppMessage[]> {
     const safeLimit = Math.min(Math.max(limit || 100, 1), 300);
     const msgs = await this.msgRepo.find({
       where: { conversationId },
@@ -323,7 +387,9 @@ export class WhatsAppService {
     return msgs.reverse();
   }
 
-  async getCustomerContext(conversationId: string): Promise<WhatsAppCustomerContext> {
+  async getCustomerContext(
+    conversationId: string,
+  ): Promise<WhatsAppCustomerContext> {
     const conv = await this.convRepo.findOne({
       where: { id: conversationId },
       relations: { user: true },
@@ -363,7 +429,9 @@ export class WhatsAppService {
     };
   }
 
-  async markConversationRead(conversationId: string): Promise<WhatsAppConversation> {
+  async markConversationRead(
+    conversationId: string,
+  ): Promise<WhatsAppConversation> {
     const conv = await this.convRepo.findOne({
       where: { id: conversationId },
       relations: { user: true },
@@ -402,7 +470,9 @@ export class WhatsAppService {
     return this.convRepo.save(conv);
   }
 
-  private async postToMetaGraph(payload: Record<string, unknown>): Promise<string | null> {
+  private async postToMetaGraph(
+    payload: Record<string, unknown>,
+  ): Promise<string | null> {
     if (!this.isLiveConfigured()) {
       throw new ServiceUnavailableException(
         'WhatsApp Cloud API is not configured yet. Set WHATSAPP_ENABLED=true and Meta credentials in .env.',
@@ -424,7 +494,8 @@ export class WhatsAppService {
 
     const json: any = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const msg = json?.error?.message || `Meta Graph API error (${res.status})`;
+      const msg =
+        json?.error?.message || `Meta Graph API error (${res.status})`;
       throw new BadRequestException(msg);
     }
 
@@ -442,7 +513,10 @@ export class WhatsAppService {
     const conv = await this.convRepo.findOne({ where: { id: conversationId } });
     if (!conv) throw new NotFoundException('Conversation not found');
 
-    if (source === WhatsAppMessageSource.ADMIN && !this.isWithin24HourWindow(conv)) {
+    if (
+      source === WhatsAppMessageSource.ADMIN &&
+      !this.isWithin24HourWindow(conv)
+    ) {
       throw new BadRequestException(
         'Outside Meta 24-hour customer service window. Please send an approved template instead.',
       );
@@ -535,7 +609,9 @@ export class WhatsAppService {
     input: SendWhatsAppTemplateInput,
     source: WhatsAppMessageSource = WhatsAppMessageSource.ADMIN,
   ): Promise<WhatsAppMessage> {
-    const conv = await this.convRepo.findOne({ where: { id: input.conversationId } });
+    const conv = await this.convRepo.findOne({
+      where: { id: input.conversationId },
+    });
     if (!conv) throw new NotFoundException('Conversation not found');
 
     const vars = (input.variables || []).map((v) => String(v ?? ''));
@@ -546,28 +622,56 @@ export class WhatsAppService {
             parameters: vars.map((text) => ({ type: 'text', text })),
           },
         ]
-      : [];
+      : undefined;
+
+    const languageCandidates =
+      input.templateName === 'hello_world'
+        ? ['en_US', 'en']
+        : Array.from(
+            new Set([this.defaultTemplateLanguage, 'en', 'en_US', 'en_GB']),
+          );
 
     let waMessageId: string | null = null;
     let deliveryStatus = WhatsAppDeliveryStatus.SENT;
     let errorMessage: string | null = null;
+    let usedLanguage = languageCandidates[0];
 
-    try {
-      waMessageId = await this.postToMetaGraph({
-        to: conv.waId,
-        type: 'template',
-        template: {
-          name: input.templateName,
-          language: { code: 'en' },
-          components,
-        },
-      });
-    } catch (err) {
-      if (err instanceof ServiceUnavailableException && source === WhatsAppMessageSource.ADMIN) {
-        throw err;
+    for (let i = 0; i < languageCandidates.length; i++) {
+      const code = languageCandidates[i];
+      usedLanguage = code;
+      try {
+        waMessageId = await this.postToMetaGraph({
+          to: conv.waId,
+          type: 'template',
+          template: {
+            name: input.templateName,
+            language: { code },
+            ...(components ? { components } : {}),
+          },
+        });
+        errorMessage = null;
+        break;
+      } catch (err) {
+        if (
+          err instanceof ServiceUnavailableException &&
+          source === WhatsAppMessageSource.ADMIN
+        ) {
+          throw err;
+        }
+        const msgText = String(err?.message || 'Template send failed');
+        const isTranslationMissing =
+          msgText.includes('132001') ||
+          msgText.toLowerCase().includes('does not exist in the translation');
+        if (isTranslationMissing && i < languageCandidates.length - 1) {
+          this.logger.warn(
+            `Template "${input.templateName}" not found for language "${code}", retrying next English locale...`,
+          );
+          continue;
+        }
+        deliveryStatus = WhatsAppDeliveryStatus.FAILED;
+        errorMessage = msgText;
+        break;
       }
-      deliveryStatus = WhatsAppDeliveryStatus.FAILED;
-      errorMessage = err?.message || 'Template send failed';
     }
 
     const summary = `[Template: ${input.templateName}]${vars.length ? ' ' + vars.join(' · ') : ''}`;
@@ -579,7 +683,7 @@ export class WhatsAppService {
       type: WhatsAppMessageType.TEMPLATE,
       body: summary,
       templateName: input.templateName,
-      metadata: { variables: vars },
+      metadata: { variables: vars, languageCode: usedLanguage },
       deliveryStatus,
       errorMessage,
       linkedOrderId: input.linkedOrderId ?? null,
@@ -599,7 +703,9 @@ export class WhatsAppService {
 
   // ---- Webhook inbound processing & rule-based self-service bot ----
 
-  async processWebhookPayload(payload: Record<string, any>): Promise<{ received: boolean }> {
+  async processWebhookPayload(
+    payload: Record<string, any>,
+  ): Promise<{ received: boolean }> {
     const entries = Array.isArray(payload?.entry) ? payload.entry : [];
 
     for (const entry of entries) {
@@ -625,7 +731,10 @@ export class WhatsAppService {
 
         const messages = Array.isArray(value.messages) ? value.messages : [];
         for (const incoming of messages) {
-          await this.handleInboundMessage(incoming, contactNameByWa.get(String(incoming?.from)));
+          await this.handleInboundMessage(
+            incoming,
+            contactNameByWa.get(String(incoming?.from)),
+          );
         }
       }
     }
@@ -637,7 +746,9 @@ export class WhatsAppService {
     const wamid = st?.id ? String(st.id) : null;
     if (!wamid) return;
 
-    const existing = await this.msgRepo.findOne({ where: { waMessageId: wamid } });
+    const existing = await this.msgRepo.findOne({
+      where: { waMessageId: wamid },
+    });
     if (!existing) return;
 
     const statusMap: Record<string, WhatsAppDeliveryStatus> = {
@@ -650,8 +761,14 @@ export class WhatsAppService {
     if (!next) return;
 
     existing.deliveryStatus = next;
-    if (next === WhatsAppDeliveryStatus.FAILED && Array.isArray(st?.errors) && st.errors[0]) {
-      existing.errorMessage = String(st.errors[0].title || st.errors[0].message || 'Delivery failed');
+    if (
+      next === WhatsAppDeliveryStatus.FAILED &&
+      Array.isArray(st?.errors) &&
+      st.errors[0]
+    ) {
+      existing.errorMessage = String(
+        st.errors[0].title || st.errors[0].message || 'Delivery failed',
+      );
     }
     await this.msgRepo.save(existing);
   }
@@ -681,7 +798,10 @@ export class WhatsAppService {
 
     if (incoming.type === 'text') {
       body = String(incoming.text?.body || '');
-    } else if (incoming.type === 'interactive' && incoming.interactive?.button_reply) {
+    } else if (
+      incoming.type === 'interactive' &&
+      incoming.interactive?.button_reply
+    ) {
       msgType = WhatsAppMessageType.INTERACTIVE;
       actionId = String(incoming.interactive.button_reply.id || '');
       body = String(incoming.interactive.button_reply.title || actionId);
@@ -749,10 +869,18 @@ export class WhatsAppService {
     return allowedDays.includes(code);
   }
 
-  async runSelfServiceBot(conv: WhatsAppConversation, rawCommand: string): Promise<void> {
+  async runSelfServiceBot(
+    conv: WhatsAppConversation,
+    rawCommand: string,
+  ): Promise<void> {
     const cmd = rawCommand.trim().toLowerCase();
 
-    if (cmd === 'btn_support' || cmd.includes('support') || cmd.includes('help me') || cmd.includes('agent')) {
+    if (
+      cmd === 'btn_support' ||
+      cmd.includes('support') ||
+      cmd.includes('help me') ||
+      cmd.includes('agent')
+    ) {
       conv.botPaused = true;
       await this.convRepo.save(conv);
       await this.sendAdminTextMessage(
@@ -763,7 +891,12 @@ export class WhatsAppService {
       return;
     }
 
-    if (cmd === 'btn_track_order' || cmd === 'track order' || cmd === 'track' || cmd === 'order') {
+    if (
+      cmd === 'btn_track_order' ||
+      cmd === 'track order' ||
+      cmd === 'track' ||
+      cmd === 'order'
+    ) {
       if (!conv.userId) {
         await this.sendInteractiveButtons(
           conv,
@@ -800,7 +933,12 @@ export class WhatsAppService {
       return;
     }
 
-    if (cmd === 'btn_my_sub' || cmd === 'my subscription' || cmd === 'subscription' || cmd === 'plan') {
+    if (
+      cmd === 'btn_my_sub' ||
+      cmd === 'my subscription' ||
+      cmd === 'subscription' ||
+      cmd === 'plan'
+    ) {
       if (!conv.userId) {
         await this.sendInteractiveButtons(
           conv,
@@ -842,7 +980,11 @@ export class WhatsAppService {
       return;
     }
 
-    if (cmd === 'btn_skip_tomorrow' || cmd === 'skip tomorrow' || cmd === 'skip') {
+    if (
+      cmd === 'btn_skip_tomorrow' ||
+      cmd === 'skip tomorrow' ||
+      cmd === 'skip'
+    ) {
       if (!conv.userId) {
         await this.sendAdminTextMessage(
           conv.id,
@@ -875,7 +1017,8 @@ export class WhatsAppService {
       }
       const tomorrow = this.addDaysIso(todayIst, 1);
       const target = (sub.deliveries || []).find(
-        (d) => d.deliveryDate === tomorrow && d.status === DeliveryStatus.SCHEDULED,
+        (d) =>
+          d.deliveryDate === tomorrow && d.status === DeliveryStatus.SCHEDULED,
       );
       if (!target) {
         await this.sendAdminTextMessage(
@@ -890,9 +1033,15 @@ export class WhatsAppService {
       await this.deliveryRepo.save(target);
 
       const allDates = sub.deliveries.map((d) => d.deliveryDate).sort();
-      let nextDate = this.addDaysIso(allDates[allDates.length - 1] || tomorrow, 1);
+      let nextDate = this.addDaysIso(
+        allDates[allDates.length - 1] || tomorrow,
+        1,
+      );
       let safety = 0;
-      while (!this.isAllowedDay(nextDate, sub.plan.deliveryDays) && safety < 30) {
+      while (
+        !this.isAllowedDay(nextDate, sub.plan.deliveryDays) &&
+        safety < 30
+      ) {
         nextDate = this.addDaysIso(nextDate, 1);
         safety++;
       }
@@ -961,7 +1110,9 @@ export class WhatsAppService {
   }): Promise<void> {
     if (!this.isLiveConfigured()) return;
     try {
-      const user = await this.userRepo.findOne({ where: { userId: params.userId } });
+      const user = await this.userRepo.findOne({
+        where: { userId: params.userId },
+      });
       if (!user || !user.phoneNumber || user.whatsappOptIn === false) return;
       const conv = await this.findOrCreateConversation({
         phone: user.phoneNumber,
@@ -1003,7 +1154,10 @@ export class WhatsAppService {
     const map: Partial<Record<OrderStatus, { tpl: string; vars: string[] }>> = {
       [OrderStatus.PREPARING]: {
         tpl: 'fj_order_preparing',
-        vars: [order.user?.name || 'Customer', order.id.slice(0, 8).toUpperCase()],
+        vars: [
+          order.user?.name || 'Customer',
+          order.id.slice(0, 8).toUpperCase(),
+        ],
       },
       [OrderStatus.OUT_FOR_DELIVERY]: {
         tpl: 'fj_order_out_for_delivery',
@@ -1015,14 +1169,19 @@ export class WhatsAppService {
       },
       [OrderStatus.DELIVERED]: {
         tpl: 'fj_order_delivered',
-        vars: [order.user?.name || 'Customer', order.id.slice(0, 8).toUpperCase()],
+        vars: [
+          order.user?.name || 'Customer',
+          order.id.slice(0, 8).toUpperCase(),
+        ],
       },
       [OrderStatus.CANCELLED]: {
         tpl: 'fj_order_cancelled',
         vars: [
           order.user?.name || 'Customer',
           order.id.slice(0, 8).toUpperCase(),
-          order.paymentStatus === 'REFUNDED' ? 'Full refund processed' : 'Order cancelled',
+          order.paymentStatus === 'REFUNDED'
+            ? 'Full refund processed'
+            : 'Order cancelled',
         ],
       },
     };
@@ -1037,7 +1196,8 @@ export class WhatsAppService {
   }
 
   notifySubscriptionActivated(sub: Subscription): void {
-    const slot = sub.timeSlot === 'SLOT_8_9_AM' ? '8:00–9:00 AM' : '6:00–8:00 AM';
+    const slot =
+      sub.timeSlot === 'SLOT_8_9_AM' ? '8:00–9:00 AM' : '6:00–8:00 AM';
     void this.safeNotifyUser({
       userId: sub.userId,
       templateName: 'fj_sub_activated',
@@ -1064,7 +1224,10 @@ export class WhatsAppService {
     void this.safeNotifyUser({
       userId: sub.userId,
       templateName: 'fj_sub_paused',
-      variables: [sub.user?.name || 'Customer', String(sub.remainingDeliveries)],
+      variables: [
+        sub.user?.name || 'Customer',
+        String(sub.remainingDeliveries),
+      ],
       linkedSubscriptionId: sub.id,
     });
   }
