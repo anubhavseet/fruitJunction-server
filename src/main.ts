@@ -27,7 +27,7 @@ async function bootstrap() {
     prefix: '/uploads/',
   });
 
-  // Keep API host endpoints out of Google Search index while serving /robots.txt cleanly
+  // Keep API host out of Google Search index via X-Robots-Tag while allowing XHR/GraphQL fetches for Googlebot rendering
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
     if (
@@ -37,7 +37,11 @@ async function bootstrap() {
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       res
         .status(200)
-        .send(req.method === 'HEAD' ? '' : 'User-agent: *\nDisallow: /\n');
+        .send(
+          req.method === 'HEAD'
+            ? ''
+            : 'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /webhooks\n',
+        );
       return;
     }
     next();
