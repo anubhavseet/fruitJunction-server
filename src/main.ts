@@ -27,6 +27,22 @@ async function bootstrap() {
     prefix: '/uploads/',
   });
 
+  // Keep API host endpoints out of Google Search index while serving /robots.txt cleanly
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    if (
+      req.path === '/robots.txt' &&
+      (req.method === 'GET' || req.method === 'HEAD')
+    ) {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res
+        .status(200)
+        .send(req.method === 'HEAD' ? '' : 'User-agent: *\nDisallow: /\n');
+      return;
+    }
+    next();
+  });
+
   // Cookie parser for JWT auth cookies
   app.use(cookieParser());
 
