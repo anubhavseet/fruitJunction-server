@@ -913,7 +913,7 @@ export class WhatsAppService {
       if (!order) {
         await this.sendInteractiveButtons(
           conv,
-          'You have no orders yet. Browse fresh fruit bowls & juices at https://www.fruitjunction.in/menu',
+          'You have no orders yet. Browse fresh fruit bowls & juices at https://fruitjunction.in/menu',
           [
             { id: 'btn_my_sub', title: 'My Subscription' },
             { id: 'btn_support', title: 'Talk to Support' },
@@ -942,7 +942,7 @@ export class WhatsAppService {
       if (!conv.userId) {
         await this.sendInteractiveButtons(
           conv,
-          'No Fruit Junction account is linked to this number yet. Explore plans at https://www.fruitjunction.in/plans',
+          'No Fruit Junction account is linked to this number yet. Explore plans at https://fruitjunction.in/plans',
           [{ id: 'btn_support', title: 'Talk to Support' }],
         );
         return;
@@ -955,7 +955,7 @@ export class WhatsAppService {
       if (!sub) {
         await this.sendInteractiveButtons(
           conv,
-          'You have no active morning subscription yet. View Mon–Sat plans at https://www.fruitjunction.in/plans',
+          'You have no active morning subscription yet. View Mon–Sat plans at https://fruitjunction.in/plans',
           [{ id: 'btn_support', title: 'Talk to Support' }],
         );
         return;
@@ -1010,7 +1010,7 @@ export class WhatsAppService {
       if (hour >= CUTOFF_HOUR_IST) {
         await this.sendAdminTextMessage(
           conv.id,
-          'The 8:00 PM IST cutoff has passed for tomorrow’s drop. You can skip future dates in your dashboard: https://www.fruitjunction.in/dashboard?tab=subscriptions',
+          'The 8:00 PM IST cutoff has passed for tomorrow’s drop. You can skip future dates in your dashboard: https://fruitjunction.in/dashboard?tab=subscriptions',
           WhatsAppMessageSource.BOT,
         );
         return;
@@ -1081,7 +1081,7 @@ export class WhatsAppService {
       await this.subRepo.save(sub);
       await this.sendAdminTextMessage(
         conv.id,
-        `Your ${sub.remainingDeliveries} remaining deliveries are paused safely. Resume anytime at https://www.fruitjunction.in/dashboard?tab=subscriptions`,
+        `Your ${sub.remainingDeliveries} remaining deliveries are paused safely. Resume anytime at https://fruitjunction.in/dashboard?tab=subscriptions`,
         WhatsAppMessageSource.BOT,
       );
       return;
